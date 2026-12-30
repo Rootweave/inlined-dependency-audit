@@ -10,7 +10,7 @@
 // reported: they are installed separately, where scanners see them.
 
 /** How an inlined package was recognized. */
-export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'vendored-package-json'
+export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'vendored-package-json' | 'upstream-lockfile'
 
 export interface Evidence { kind: EvidenceKind, file: string }
 
@@ -19,6 +19,11 @@ export interface InlinedPackage {
   /** null: the files name the package but not its version. */
   version: string | null
   evidence: Evidence[]
+  /**
+   * When the version comes from the bundling package's repository lockfile and that lockfile pins several versions
+   * of the package: all of them (which one was inlined is not known). `version` is then null.
+   */
+  candidates?: string[]
 }
 
 export interface PackageManifest {

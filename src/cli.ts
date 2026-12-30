@@ -2,19 +2,25 @@
 // inlined-dependency-audit [DIR] [--json]: the npm packages that DIR/node_modules's packages have inlined into their
 // own files, and their OSV advisories. Exit status: 2 if something could not be checked, else 1 if an inlined package
 // has advisories, else 0.
-import { auditNodeModules } from './index.js'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { cachedFetcher } from './cache.js'
+import { auditNodeModules, type Fetcher } from './index.js'
 
 async function main (argv: string[]): Promise<number> {
   const dashes = argv.indexOf('--')
   const opts = dashes >= 0 ? argv.slice(0, dashes) : argv
-  const usage = 'usage: inlined-dependency-audit [DIR] [--json] [--all]   (DIR: a project with node_modules; default: the current directory)'
+  const usage = 'usage: inlined-dependency-audit [DIR] [--json] [--all] [--no-upstream] [--no-cache]   (DIR: a project with node_modules; default: the current directory)'
   if (opts.some((a) => a === '-h' || a === '--help')) { console.log(usage); return 0 }
-  const flags = ['--json', '--all']
+  const flags = ['--json', '--all', '--no-upstream', '--no-cache']
   const unknown = opts.find((a) => a.startsWith('-') && !flags.includes(a))
   if (unknown !== undefined) { console.error(`inlined-dependency-audit: unknown option ${unknown}\n${usage}`); return 2 }
   const args = [...opts.filter((a) => !flags.includes(a)), ...(dashes >= 0 ? argv.slice(dashes + 1) : [])]
   if (args.length > 1) { console.error(usage); return 2 }
-  const result = await auditNodeModules(args[0] ?? '.')
+  // Files at commits and npm version metadata are cached for good (XDG_CACHE_HOME or ~/.cache).
+  const base = globalThis.fetch as unknown as Fetcher
+  const fetcher = opts.includes('--no-cache') ? base : cachedFetcher(base, join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'inlined-dependency-audit'))
+  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, upstream: !opts.includes('--no-upstream') })
   for (const w of result.warnings) console.error(`warning: ${w}`)
   if (opts.includes('--json')) {
     console.log(JSON.stringify(result, null, 1))
@@ -24,10 +30,12 @@ async function main (argv: string[]): Promise<number> {
       const found = result.findings.filter((f) => f.package === p.name && f.version === p.version)
       if (found.length === 0 && !opts.includes('--all')) continue
       console.log(`${p.name}@${p.version} inlines ${p.inlined.length} package${p.inlined.length === 1 ? '' : 's'}`)
-      const shown = opts.includes('--all') ? p.inlined : p.inlined.filter((i) => found.some((f) => f.inlined === i.name && f.inlinedVersion === i.version))
+      const shown = opts.includes('--all') ? p.inlined : p.inlined.filter((i) => found.some((f) => f.inlined === i.name && (f.inlinedVersion === i.version || i.candidates?.includes(f.inlinedVersion))))
       for (const i of shown) {
-        const f = found.find((x) => x.inlined === i.name && x.inlinedVersion === i.version)
-        console.log(`  ${i.name}@${i.version ?? '?'}${f ? `: ${f.advisories.join(', ')}` : ''}  [${[...new Set(i.evidence.map((e) => e.kind))].join(', ')}]`)
+        const fs = found.filter((x) => x.inlined === i.name && (x.inlinedVersion === i.version || i.candidates?.includes(x.inlinedVersion)))
+        const ver = i.version ?? (i.candidates !== undefined ? `{${i.candidates.join(' | ')}}` : '?')
+        const adv = fs.map((x) => (i.candidates !== undefined ? `${x.inlinedVersion}: ${x.advisories.join(', ')}` : x.advisories.join(', '))).join('; ')
+        console.log(`  ${i.name}@${ver}${adv ? `: ${adv}` : ''}  [${[...new Set(i.evidence.map((e) => e.kind))].join(', ')}]${i.candidates !== undefined ? ' (one of the versions the lockfile pins)' : ''}`)
       }
     }
     console.log(`${result.packages.length} packages; ${inlining.length} inline other packages (${inlining.reduce((n, p) => n + p.inlined.length, 0)}, ${result.versionUnknown.length} without a version); ${new Set(result.findings.map((f) => `${f.package}@${f.version}`)).size} inline packages with advisories (${result.findings.length}).`)

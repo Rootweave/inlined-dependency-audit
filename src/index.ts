@@ -3,10 +3,13 @@
 // dependencies, and their OSV advisories. Not released yet; see README.md.
 import { osvAdvisories, type Fetcher } from './osv.js'
 import { type InstalledPackage, scanNodeModules, type ScanLimits } from './scan.js'
+import { upstreamLock } from './upstream.js'
 
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
 export { packageFiles, packageRoots, scanNodeModules, type InstalledPackage, type ScanLimits } from './scan.js'
+export { lockedVersions } from './lockfile.js'
+export { githubRepository, upstreamLock, type UpstreamLock } from './upstream.js'
 
 export interface Finding {
   /** The installed package that inlines another. */
@@ -17,34 +20,64 @@ export interface Finding {
   inlinedVersion: string
   advisories: string[]
   evidence: Array<{ kind: string, file: string }>
+  /**
+   * Set when the version is one of several that the bundling package's lockfile pins: the advisories apply to
+   * `inlinedVersion`, which may or may not be the inlined one.
+   */
+  candidates?: string[]
 }
 
 export interface AuditResult {
   packages: InstalledPackage[]
   findings: Finding[]
-  /** Inlined packages whose version the files do not say (not checked against OSV). */
+  /** Inlined packages whose version neither the files nor the upstream lockfile say (not checked against OSV). */
   versionUnknown: Array<{ package: string, version: string, inlined: string }>
+  /** Why the upstream lockfile of a bundling package could not be used. */
+  notes: string[]
   warnings: string[]
   /** Something could not be checked (an OSV answer): the result is incomplete. */
   incomplete: boolean
 }
 
-/** Scans DIR/node_modules and queries OSV for the inlined packages whose versions are known. */
-export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, limits?: ScanLimits } = {}): Promise<AuditResult> {
+/**
+ * Scans DIR/node_modules and queries OSV for the inlined packages whose versions are known: from the files, else (unless
+ * `upstream` is false) from the bundling package's repository lockfile at the commit it was published from.
+ */
+export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, limits?: ScanLimits, upstream?: boolean } = {}): Promise<AuditResult> {
   const fetcher = options.fetch ?? (globalThis.fetch as unknown as Fetcher)
   const warnings: string[] = []
+  const notes: string[] = []
   const packages = scanNodeModules(dir, options.limits, warnings)
-  const pairs = packages.flatMap((p) => p.inlined.filter((i) => i.version !== null).map((i) => ({ name: i.name, version: i.version as string })))
+  if (options.upstream !== false) {
+    for (const p of packages) {
+      const unversioned = p.inlined.filter((i) => i.version === null)
+      if (unversioned.length === 0) continue
+      let lock = null
+      try { lock = await upstreamLock(p.name, p.version, fetcher, notes) } catch (e) { notes.push(`${p.name}@${p.version}: ${e instanceof Error ? e.message : String(e)}`) }
+      if (lock === null) continue
+      const where = `${lock.repository}@${lock.refKind === 'gitHead' ? lock.ref.slice(0, 12) : lock.ref}:${lock.file}`
+      for (const i of unversioned) {
+        const versions = [...(lock.versions.get(i.name) ?? [])].sort()
+        if (versions.length === 0) continue
+        i.evidence.push({ kind: 'upstream-lockfile', file: where })
+        if (versions.length === 1) i.version = versions[0] as string
+        else i.candidates = versions
+      }
+    }
+  }
+  const pairs = packages.flatMap((p) => p.inlined.flatMap((i) => (i.version !== null ? [i.version] : i.candidates ?? []).map((version) => ({ name: i.name, version }))))
   const errors: string[] = []
   const advisories = await osvAdvisories(pairs, fetcher, errors)
   const findings: Finding[] = []
   const versionUnknown: AuditResult['versionUnknown'] = []
   for (const p of packages) {
     for (const i of p.inlined) {
-      if (i.version === null) { versionUnknown.push({ package: p.name, version: p.version, inlined: i.name }); continue }
-      const ids = advisories.get(`${i.name}@${i.version}`)
-      if (ids !== null && ids !== undefined && ids.length > 0) findings.push({ package: p.name, version: p.version, path: p.path, inlined: i.name, inlinedVersion: i.version, advisories: ids, evidence: i.evidence })
+      if (i.version === null && i.candidates === undefined) { versionUnknown.push({ package: p.name, version: p.version, inlined: i.name }); continue }
+      for (const v of i.version !== null ? [i.version] : i.candidates ?? []) {
+        const ids = advisories.get(`${i.name}@${v}`)
+        if (ids !== null && ids !== undefined && ids.length > 0) findings.push({ package: p.name, version: p.version, path: p.path, inlined: i.name, inlinedVersion: v, advisories: ids, evidence: i.evidence, ...(i.candidates !== undefined ? { candidates: i.candidates } : {}) })
+      }
     }
   }
-  return { packages, findings, versionUnknown, warnings: [...warnings, ...errors], incomplete: errors.length > 0 }
+  return { packages, findings, versionUnknown, notes, warnings: [...warnings, ...errors], incomplete: errors.length > 0 }
 }

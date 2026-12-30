@@ -16,13 +16,18 @@ and their OSV advisories.
 
 ## Example (2026-12-30)
 
-In a project with `next` 16.5.3 and `vite` 8.4.6 installed:
+In a project with `next` 16.5.3, `vite` 8.4.6, `storybook` 11.1.2 and
+`playwright` 1.66.1 installed (excerpt):
 
 ```
 $ inlined-dependency-audit
 next@16.5.3 inlines 41 packages
   satori@0.29.0: GHSA-wx4j-mvgx-mqwp  [versioned-path]
   undici@6.21.0: GHSA-2m5v-pch6-74hx, GHSA-2mjp-6q6p-2qxm, ... (21 advisories)  [versioned-path]
+storybook@11.1.2 inlines 291 packages
+  react-router@6.15.0: GHSA-2j2x-hqr9-3h42, GHSA-337j-9hxr-rhxg, ... (6 advisories)  [bundler-comment, upstream-lockfile]
+  launch-editor@2.14.1: GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw  [bundler-comment, upstream-lockfile]
+  picomatch@{2.3.1 | 4.0.3 | 4.0.4 | 4.0.7}: 2.3.1: ...; 4.0.3: ...  [bundler-comment, upstream-lockfile] (one of the versions the lockfile pins)
 vite@8.4.6 inlines 98 packages
   postcss-selector-parser@7.1.6: GHSA-67xj-gfww-g738  [versioned-path]
 ```
@@ -30,7 +35,10 @@ vite@8.4.6 inlines 98 packages
 `next` ships a compiled copy of `@edge-runtime/primitives` that contains
 undici 6.21.0 (`dist/compiled/@edge-runtime/primitives/fetch.js`); `vite`
 ships postcss-selector-parser 7.1.6 in `dist/node/chunks/build.js`. Neither
-is a declared dependency, so `npm audit` reports neither. An advisory here
+is a declared dependency, so `npm audit` reports neither. storybook's
+bundles name react-router without a version; its repository's lockfile at
+the commit that 11.1.2 was published from pins react-router 6.15.0 and
+nothing else. An advisory here
 means that the inlined version is in an advisory's affected range, not that
 the bundling package uses the vulnerable code in an exploitable way.
 
@@ -38,14 +46,16 @@ the bundling package uses the vulnerable code in an exploitable way.
 
 ```
 npm ci && npm run build
-node dist/cli.js [DIR] [--json] [--all]
+node dist/cli.js [DIR] [--json] [--all] [--no-upstream] [--no-cache]
 ```
 
 DIR is a project with an installed `node_modules` (npm, Yarn's
 `node_modules` linker, pnpm, Bun). `--all` lists every inlined package, not
 only those with advisories. Exit status: 2 if an OSV answer could not be
 read (the result is incomplete), else 1 if an inlined package has
-advisories, else 0. Only api.osv.dev is contacted.
+advisories, else 0. Contacted: api.osv.dev, and for versions (unless
+`--no-upstream`) registry.npmjs.org and raw.githubusercontent.com. Files at
+a commit and npm version metadata are cached (`~/.cache/inlined-dependency-audit`).
 
 ## How it recognizes inlined packages
 
@@ -63,6 +73,15 @@ From what the published files say exactly:
 Packages the bundling package declares as dependencies are not reported:
 they are installed separately, where scanners see them.
 
+When the files name a package without its version (most bundler comments
+and sourcemaps), the version comes from the bundling package's repository
+lockfile at the commit it was published from (npm's `gitHead`, else the tag
+`v<version>` or `<name>@<version>`): `package-lock.json`,
+`npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`, next to
+the package (`repository.directory`) or at the repository root. If the
+lockfile pins several versions of the package, all of them are reported as
+candidates, each with its own advisories.
+
 ## Limitations (so far)
 
 - Minified bundles without comments or sourcemaps name nothing; such
@@ -71,9 +90,15 @@ they are installed separately, where scanners see them.
   candidates and versions, confirmed by fingerprints of each candidate's
   code; and an index of popular bundling packages that says which of their
   releases inline a fixed version.
-- Most bundler comments name a package without its version (593 of 742
-  inlined packages in the example project). Those are listed in the JSON
-  output (`versionUnknown`) and not checked against OSV yet.
+- Most bundler comments name a package without its version. With the
+  upstream lockfiles, 124 of 742 inlined packages in the example project are
+  left without one (no lockfile at the published commit, or the package not
+  in it); they are listed in the JSON output (`versionUnknown`) and not
+  checked against OSV. Where the lockfile pins several versions, which one
+  was inlined is not determined yet (planned: version-specific
+  fingerprints).
+- The lockfile at the published commit says what the build could have used;
+  if the published files were built differently, the version can differ.
 - License banners use display names (`jQuery`); they are lowercased and kept
   only if they are valid npm package names.
 
