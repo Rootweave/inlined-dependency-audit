@@ -42,7 +42,7 @@ export function packageFiles (root: string, maxFile = 32 * 1024 * 1024, warnings
       const rel = relative(root, p).split(sep).join('/')
       if (!st.isFile() || !READ.test(rel)) continue
       if (st.size > maxFile) { warnings?.push(`${p}: larger than ${maxFile} bytes, not read`); continue }
-      out.set(rel, readFileSync(p, 'utf8'))
+      try { out.set(rel, readFileSync(p, 'utf8')) } catch { warnings?.push(`${p}: not readable`) }
     }
   }
   walk(root, 0)
@@ -93,7 +93,7 @@ export function scanNodeModules (dir: string, limits: ScanLimits = {}, warnings:
     let manifest: PackageManifest
     try { manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as PackageManifest } catch { warnings.push(`${root}/package.json: not readable`); continue }
     if (typeof manifest !== 'object' || manifest === null) { warnings.push(`${root}/package.json: not an object`); continue }
-    if (typeof manifest.name !== 'string' || typeof manifest.version !== 'string') continue
+    if (typeof manifest.name !== 'string' || typeof manifest.version !== 'string') { warnings.push(`${root}/package.json: no name or version; not read`); continue }
     const files = packageFiles(root, limits.maxFile, warnings)
     const declared = new Set<string>()
     for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'] as const) {

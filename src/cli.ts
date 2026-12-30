@@ -5,8 +5,32 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { cachedFetcher } from './cache.js'
-import { readFileSync } from 'node:fs'
+import { accessSync, constants, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { auditNodeModules, cachedBytes, type Fetcher, toCycloneDX } from './index.js'
+
+// Responses are read up to this size (lockfiles, registry documents and tarballs of real packages are far smaller;
+// a repository named by an installed package could serve anything).
+const MAX_BODY = 128 * 1024 * 1024
+const boundedFetch: Fetcher = async (url, init) => {
+  const res = await fetch(url, init)
+  return {
+    status: res.status,
+    text: async () => {
+      const reader = res.body?.getReader()
+      if (reader === undefined) return ''
+      const chunks: Uint8Array[] = []
+      let size = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.length
+        if (size > MAX_BODY) { await reader.cancel(); throw new Error(`${url}: larger than ${MAX_BODY} bytes`) }
+        chunks.push(value)
+      }
+      return Buffer.concat(chunks).toString('utf8')
+    }
+  }
+}
 
 // The major line of a version: "2" for 2.x, "0.4" for 0.4.x.
 const line = (v: string): string => { const [a = '', b = ''] = v.split('.'); return a === '0' ? `0.${b}` : a }
@@ -22,11 +46,26 @@ async function main (argv: string[]): Promise<number> {
   const args = [...opts.filter((a) => !flags.includes(a)), ...(dashes >= 0 ? argv.slice(dashes + 1) : [])]
   if (args.length > 1) { console.error(usage); return 2 }
   // Files at commits and npm version metadata are cached for good (XDG_CACHE_HOME or ~/.cache).
-  const base = globalThis.fetch as unknown as Fetcher
+  const base = boundedFetch
+  if (opts.includes('--json') && opts.includes('--cyclonedx')) { console.error(`inlined-dependency-audit: --json and --cyclonedx exclude each other\n${usage}`); return 2 }
+  if (opts.includes('--deep') && opts.includes('--no-upstream')) { console.error('inlined-dependency-audit: --deep needs the upstream lockfiles (not with --no-upstream)'); return 2 }
+  const dir = args[0] ?? '.'
+  // A wrong directory must not pass as "nothing found".
+  try { if (!statSync(join(dir, 'node_modules')).isDirectory()) throw new Error('not a directory') } catch {
+    console.error(`inlined-dependency-audit: no node_modules directory in ${dir} (install the project's dependencies first)`)
+    return 2
+  }
   const cacheDir = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'inlined-dependency-audit')
-  const fetcher = opts.includes('--no-cache') ? base : cachedFetcher(base, cacheDir)
-  const bytes = cachedBytes(opts.includes('--no-cache') ? null : join(cacheDir, 'tarballs'))
-  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream'), deep: opts.includes('--deep'), remedy: !opts.includes('--no-remedy') })
+  let noCache = opts.includes('--no-cache')
+  if (!noCache) {
+    try { mkdirSync(join(cacheDir, 'tarballs'), { recursive: true }); accessSync(cacheDir, constants.W_OK) } catch {
+      console.error(`warning: cache directory ${cacheDir} not writable; running without the cache`)
+      noCache = true
+    }
+  }
+  const fetcher = noCache ? base : cachedFetcher(base, cacheDir)
+  const bytes = cachedBytes(noCache ? null : join(cacheDir, 'tarballs'))
+  const result = await auditNodeModules(dir, { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream'), deep: opts.includes('--deep'), remedy: !opts.includes('--no-remedy') })
   for (const w of result.warnings) console.error(`warning: ${w}`)
   if (opts.includes('--cyclonedx')) {
     let version = '0.0.0'
@@ -63,7 +102,9 @@ async function main (argv: string[]): Promise<number> {
     }
     console.log(`${result.packages.length} packages; ${inlining.length} inline other packages (${inlining.reduce((n, p) => n + p.inlined.length, 0)}, ${result.versionUnknown.length} without a version); ${new Set(result.findings.map((f) => `${f.package}@${f.version}`)).size} inline packages with advisories (${result.findings.length}).`)
   }
-  if (result.incomplete) { console.error('inlined-dependency-audit: incomplete: OSV answers could not be read (see the warnings)'); return 2 }
+  if (result.packages.length === 0) console.error(`warning: no installed packages found in ${join(dir, 'node_modules')}`)
+  if (result.notes.length > 0) console.error(`inlined-dependency-audit: ${result.notes.length} note${result.notes.length === 1 ? '' : 's'} (versions or remedies that could not be determined; see "notes" in --json)`)
+  if (result.incomplete) { console.error('inlined-dependency-audit: incomplete: some OSV, registry, GitHub or tarball answers could not be read (see the warnings)'); return 2 }
   return result.findings.length > 0 ? 1 : 0
 }
 

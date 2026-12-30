@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-30)
+
+First release.
 
 - Inlined packages from bundler comments (esbuild, Bun, Rolldown regions, webpack module ids), sourcemaps,
   versioned paths (pnpm, Bun, Yarn cache), license banners and vendored package.json files in an installed

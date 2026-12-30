@@ -1,6 +1,9 @@
 # inlined-dependency-audit
 
-**Not released yet.** Work in progress; nothing is published on npm.
+Version 0.1.0, the first release: the command-line interface, the JSON
+output and the library API may still change. The first version of an npm
+package under the `@rootweave` scope is published after a one-time
+approval; until it is on npm, run it from a checkout (below).
 
 Many npm packages publish bundled code: esbuild, Rollup, webpack or ncc copy
 their dependencies into the package's own files, and package.json no longer
@@ -24,14 +27,14 @@ packages (993 inlined packages), and 8 inline versions with OSV advisories:
 ## Example (2026-12-30)
 
 In a project with `next` 16.5.3, `vite` 8.4.6, `storybook` 11.1.2 and
-`playwright` 1.66.1 installed (excerpt):
+`playwright` 1.66.1 installed (excerpt; long advisory lists shortened here):
 
 ```
 $ inlined-dependency-audit
 next@16.5.3 inlines 40 packages
   satori@0.29.0: GHSA-wx4j-mvgx-mqwp  [versioned-path]
   undici@6.21.0: GHSA-2m5v-pch6-74hx, GHSA-2mjp-6q6p-2qxm, ... (21 advisories)  [versioned-path]
-storybook@11.1.2 inlines 338 packages
+storybook@11.1.2 inlines 336 packages
   launch-editor@2.14.1: GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw  [bundler-comment, upstream-lockfile]
   picomatch@2.3.1: GHSA-3v7f-55p6-f55p, GHSA-c2c7-rcm5-vvqj  [bundler-comment, upstream-lockfile, module-comparison]
   react-router@6.15.0: GHSA-2j2x-hqr9-3h42, GHSA-337j-9hxr-rhxg, ... (6 advisories)  [bundler-comment, upstream-lockfile]
@@ -50,21 +53,30 @@ of storybook's chunks match 2.3.1 (another chunk holds a 4.x copy). An
 advisory here means that the inlined version is in an advisory's affected range, not that
 the bundling package uses the vulnerable code in an exploitable way.
 
-## Usage (on `main`)
+## Usage
 
 ```
-npm ci && npm run build
-node dist/cli.js [DIR] [--json | --cyclonedx] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]
+npx @rootweave/inlined-dependency-audit [DIR] [--json | --cyclonedx] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]
 ```
+
+From a checkout: `npm ci && npm run build`, then `node dist/cli.js` with the
+same arguments. Node.js 22 or later; no runtime dependencies.
 
 DIR is a project with an installed `node_modules` (npm, Yarn's
 `node_modules` linker, pnpm, Bun including its isolated store). `--all`
 lists every inlined package, not only those with advisories. Exit status: 2
-if an OSV, registry or GitHub answer (other than "not found") could not be
-read (the result is incomplete), else 1 if an inlined package has
-advisories, else 0. Contacted: api.osv.dev, and for versions (unless
-`--no-upstream`) registry.npmjs.org and raw.githubusercontent.com. Files at
-a commit and npm version metadata are cached (`~/.cache/inlined-dependency-audit`).
+if DIR has no `node_modules`, or if an answer needed to find inlined
+packages or their versions could not be read (OSV, the registry or GitHub
+for upstream lockfiles, npm tarballs with `--deep`; the result is
+incomplete), else 1 if an inlined package has advisories, else 0. Answers
+needed only to narrow candidate versions or to find remedies leave the
+candidates or the remedy open and are counted as notes (`notes` in
+`--json`). Contacted: api.osv.dev, and (unless `--no-upstream`, which also
+turns remedies off) registry.npmjs.org and raw.githubusercontent.com. Files
+at a commit, npm version metadata and npm tarballs are cached in
+`$XDG_CACHE_HOME/inlined-dependency-audit` (default
+`~/.cache/inlined-dependency-audit`); without a writable cache it runs
+uncached.
 
 ## How it recognizes inlined packages
 
@@ -178,7 +190,8 @@ points load them.
   itself a bundle (it inlines 10 or more packages, like `pnpm`) is not
   looked for, since it would match through the libraries it shares with the
   host (noted in the JSON output's `notes`). At most 150 packages with
-  advisories are looked for per bundling package. Planned: an index of
+  advisories (and the newest 12 versions of each) are looked for per
+  bundling package. Planned: an index of
   popular bundling packages that says which of their releases inline a
   fixed version (docs/design-index.md).
 - Most bundler comments name a package without its version. With the

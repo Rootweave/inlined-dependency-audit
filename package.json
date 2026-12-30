@@ -1,17 +1,36 @@
 {
   "name": "@rootweave/inlined-dependency-audit",
-  "version": "0.0.0",
-  "private": true,
-  "description": "The npm packages your dependencies have inlined into their own files, invisible to npm audit, and their advisories (not released yet)",
-  "keywords": ["npm", "audit", "bundled", "inlined", "vendored", "osv", "vulnerability", "security", "sbom"],
+  "version": "0.1.0",
+  "description": "The npm packages your dependencies have inlined into their own files, invisible to npm audit, and their advisories",
+  "keywords": [
+    "npm",
+    "audit",
+    "bundled",
+    "inlined",
+    "vendored",
+    "osv",
+    "vulnerability",
+    "security",
+    "sbom"
+  ],
   "license": "MIT",
   "author": "Rootweave",
-  "repository": { "type": "git", "url": "git+https://github.com/Rootweave/inlined-dependency-audit.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rootweave/inlined-dependency-audit.git"
+  },
   "homepage": "https://github.com/Rootweave/inlined-dependency-audit#readme",
   "type": "module",
-  "engines": { "node": ">=22" },
-  "files": ["dist", "CHANGELOG.md"],
-  "bin": { "inlined-dependency-audit": "./dist/cli.js" },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "bin": {
+    "inlined-dependency-audit": "./dist/cli.js"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {

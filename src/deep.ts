@@ -18,7 +18,7 @@ export interface PackagePrints {
 }
 
 /** A cached reader of packages' fingerprints (null: the tarball could not be read). */
-export function packagePrints (fetcher: Fetcher, bytes: BytesFetcher, notes: string[]): (name: string, version: string) => Promise<PackagePrints | null> {
+export function packagePrints (fetcher: Fetcher, bytes: BytesFetcher, notes: string[], errors?: string[]): (name: string, version: string) => Promise<PackagePrints | null> {
   const cache = new Map<string, Promise<PackagePrints | null>>()
   const read = async (name: string, version: string): Promise<PackagePrints | null> => {
     const key = `${name}@${version}`
@@ -27,7 +27,7 @@ export function packagePrints (fetcher: Fetcher, bytes: BytesFetcher, notes: str
       const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
       const tarball = res.status === 200 ? (JSON.parse(await res.text()) as { dist?: { tarball?: unknown } }).dist?.tarball : undefined
       const tgz = typeof tarball === 'string' && tarball.startsWith('https://registry.npmjs.org/') ? await bytes(tarball) : null
-      if (tgz === null) { notes.push(`${key}: tarball not read`); return null }
+      if (tgz === null) { (errors ?? notes).push(`${key}: tarball not read`); return null }
       const prints = new Set<number>()
       const texts = new Map<string, string>()
       for (const [f, d] of untar(tgz, 16 * 1024 * 1024)) {
@@ -41,7 +41,7 @@ export function packagePrints (fetcher: Fetcher, bytes: BytesFetcher, notes: str
       let manifest: PackageManifest = { name }
       try { const m = JSON.parse(texts.get('package.json') ?? '{}') as unknown; if (typeof m === 'object' && m !== null) manifest = m as PackageManifest } catch {}
       return { prints, isBundle: detectInlined(manifest, texts).length >= 10 }
-    } catch (e) { notes.push(`${key}: ${e instanceof Error ? e.message : String(e)}`); return null }
+    } catch (e) { (errors ?? notes).push(`${key}: ${e instanceof Error ? e.message : String(e)}`); return null }
   }
   return async (name, version) => {
     const key = `${name}@${version}`

@@ -12,7 +12,7 @@ import { packageFiles } from './scan.js'
 import { fingerprints } from './winnow.js'
 import { fingerprintVersions, packagePrints } from './deep.js'
 import { type UpstreamLock } from './upstream.js'
-import { findRemedy, type Remedy } from './remedy.js'
+import { compareVersions, findRemedy, type Remedy } from './remedy.js'
 
 import { type InlinedPackage } from './detect.js'
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
@@ -229,7 +229,8 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
  */
 async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: InstalledPackage) => Promise<UpstreamLock | null>, fetcher: Fetcher, bytes: BytesFetcher, notes: string[], errors: string[], maxFile?: number): Promise<void> {
   await inPool(packages.filter((p) => p.jsBytes >= 100 * 1024), 8, lockOf)
-  const printsOf = packagePrints(fetcher, bytes, notes)
+  // A tarball that cannot be read is a package not looked for: an error (the result is incomplete).
+  const printsOf = packagePrints(fetcher, bytes, notes, errors)
   const MAX_CANDIDATES = 150
   for (const p of packages) {
     if (p.jsBytes < 100 * 1024) continue
@@ -245,13 +246,19 @@ async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: Instal
     if (vulnerable.size > MAX_CANDIDATES) notes.push(`${p.name}@${p.version}: ${vulnerable.size} packages with advisories in its lockfile; only ${MAX_CANDIDATES} are looked for by fingerprints`)
     const names = [...vulnerable.keys()].sort().slice(0, MAX_CANDIDATES)
     // Tarballs of every version of every candidate, eight at a time.
-    const wanted = names.flatMap((name) => [...(lock.versions.get(name) ?? [])].map((v): [string, string] => [name, v]))
+    // At most 12 versions per package (the newest); a lockfile listing more is noted.
+    const versionsOf = (name: string): string[] => {
+      const all = [...(lock.versions.get(name) ?? [])].sort(compareVersions)
+      if (all.length > 12) notes.push(`${p.name}@${p.version}: ${name}: ${all.length} versions in the lockfile; the newest 12 are looked for`)
+      return all.slice(-12)
+    }
+    const wanted = names.flatMap((name) => versionsOf(name).map((v): [string, string] => [name, v]))
     for (let k = 0; k < wanted.length; k += 8) await Promise.all(wanted.slice(k, k + 8).map(async ([n, v]) => await printsOf(n, v)))
     const bundle = new Set<number>()
     for (const [f, t] of packageFiles(p.path, maxFile)) if (/\.(c|m)?js$/.test(f)) for (const h of fingerprints(t)) bundle.add(h)
     for (const name of names) {
       // All the lockfile's versions of the package compete (a fixed one may be the inlined one).
-      const all = [...(lock.versions.get(name) ?? [])].sort()
+      const all = [...(lock.versions.get(name) ?? [])].sort(compareVersions).slice(-12)
       const { passing, scored, isBundle } = await fingerprintVersions(bundle, name, all, printsOf)
       if (isBundle) { notes.push(`${p.name}@${p.version}: ${name} is itself a bundle of other packages; not looked for by fingerprints`); continue }
       if (passing.length === 0) continue

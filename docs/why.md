@@ -1,6 +1,6 @@
 # Candidate larger project: vulnerable npm packages inlined into other npm packages' published files
 
-Status: under way since 2026-12-30 (not released). The measurement scripts are in scripts/ (measure.mjs, exact-sources.mjs, hand-check.mjs); the numbers below are from 2026-12-30.
+Status: released as 0.1.0 on 2026-12-30. The measurement scripts are in scripts/ (measure.mjs, exact-sources.mjs, hand-check.mjs); the numbers below are from 2026-12-30.
 
 ## The gap
 

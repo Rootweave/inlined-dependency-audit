@@ -4,7 +4,7 @@
 // Known weaknesses (measured 2026-12-30, docs/why.md): shared data tables (locales, spec tables) satisfy it without
 // shared code, and it says nothing about which version of the package is present.
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
@@ -64,11 +64,11 @@ export function inBundle (bundle: string, lits: Set<string>): boolean | null {
 
 /** A BytesFetcher that keeps npm tarballs (immutable) in `dir`. */
 export function cachedBytes (dir: string | null): BytesFetcher {
-  if (dir !== null) mkdirSync(dir, { recursive: true })
+  if (dir !== null) { try { mkdirSync(dir, { recursive: true }) } catch {} }
   return async (url) => {
     const file = dir === null ? null : join(dir, `${createHash('sha256').update(url).digest('hex')}.bin`)
     if (file !== null) { try { return new Uint8Array(readFileSync(file)) } catch {} }
-    const res = await fetch(url, { headers: { 'user-agent': 'action-dependency-audit' } })
+    const res = await fetch(url, { headers: { 'user-agent': 'inlined-dependency-audit' } })
     if (!res.ok) return null
     // npm tarballs of real packages are far smaller; the registry's answer is not trusted to be.
     const MAX = 64 * 1024 * 1024
@@ -85,7 +85,7 @@ export function cachedBytes (dir: string | null): BytesFetcher {
       chunks.push(value)
     }
     const bytes = new Uint8Array(Buffer.concat(chunks))
-    if (file !== null && /\.tgz$/.test(url)) writeFileSync(file, bytes)
+    if (file !== null && /\.tgz$/.test(url)) { try { writeFileSync(`${file}.tmp`, bytes); renameSync(`${file}.tmp`, file) } catch {} }
     return bytes
   }
 }
