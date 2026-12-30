@@ -16,8 +16,8 @@ and their OSV advisories.
 
 Measured on 2026-12-30 with this tool (default mode) on the latest release of
 the 500 npm packages with the most dependent packages
-(`docs/measurements/tool-top500-2026-12-30.jsonl`): 32 inline other npm
-packages (991 inlined packages), and 8 inline versions with OSV advisories:
+(`docs/measurements/tool-top500-2026-12-30.jsonl`): 33 inline other npm
+packages (993 inlined packages), and 8 inline versions with OSV advisories:
 `storybook`, `@storybook/addon-docs`, `@storybook/react`, `next`,
 `playwright`, `prettier`, `vite` and `rollup-plugin-typescript2`.
 
