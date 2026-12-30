@@ -46,7 +46,7 @@ the bundling package uses the vulnerable code in an exploitable way.
 
 ```
 npm ci && npm run build
-node dist/cli.js [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-cache]
+node dist/cli.js [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]
 ```
 
 DIR is a project with an installed `node_modules` (npm, Yarn's
@@ -87,6 +87,23 @@ version without the file is out, and the closest one is chosen if it is
 closer than every other by at least 0.02 (token difference). Measured on
 bundles whose comments carry the version (docs/why.md): 18 of 23 such
 choices made, all right; 5 left as candidates.
+
+## What to update to
+
+For each finding, the tool looks for the first later release of the
+bundling package whose inlined copy is not affected by those advisories (or
+that no longer inlines the package): the latest release first, then a
+binary search over the releases in between, assuming that once a fixed copy
+ships, later releases keep it (the release reported is checked itself).
+`--no-remedy` skips this (it reads the npm tarballs of a few releases).
+
+```
+next@15.5.0 inlines 42 packages
+  undici@6.21.0: GHSA-2m5v-pch6-74hx, ...  [versioned-path]
+    -> no fixed release yet: next@16.5.3 (latest) inlines undici@6.21.0
+```
+
+The release found can be in a later major version.
 
 ## Bundles that name nothing (`--deep`)
 

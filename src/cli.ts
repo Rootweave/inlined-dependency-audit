@@ -10,9 +10,9 @@ import { auditNodeModules, cachedBytes, type Fetcher } from './index.js'
 async function main (argv: string[]): Promise<number> {
   const dashes = argv.indexOf('--')
   const opts = dashes >= 0 ? argv.slice(0, dashes) : argv
-  const usage = 'usage: inlined-dependency-audit [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-cache]   (DIR: a project with node_modules; default: the current directory)'
+  const usage = 'usage: inlined-dependency-audit [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]   (DIR: a project with node_modules; default: the current directory)'
   if (opts.some((a) => a === '-h' || a === '--help')) { console.log(usage); return 0 }
-  const flags = ['--json', '--all', '--no-upstream', '--deep', '--no-cache']
+  const flags = ['--json', '--all', '--no-upstream', '--deep', '--no-remedy', '--no-cache']
   const unknown = opts.find((a) => a.startsWith('-') && !flags.includes(a))
   if (unknown !== undefined) { console.error(`inlined-dependency-audit: unknown option ${unknown}\n${usage}`); return 2 }
   const args = [...opts.filter((a) => !flags.includes(a)), ...(dashes >= 0 ? argv.slice(dashes + 1) : [])]
@@ -22,7 +22,7 @@ async function main (argv: string[]): Promise<number> {
   const cacheDir = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'inlined-dependency-audit')
   const fetcher = opts.includes('--no-cache') ? base : cachedFetcher(base, cacheDir)
   const bytes = cachedBytes(opts.includes('--no-cache') ? null : join(cacheDir, 'tarballs'))
-  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream'), deep: opts.includes('--deep') })
+  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream'), deep: opts.includes('--deep'), remedy: !opts.includes('--no-remedy') })
   for (const w of result.warnings) console.error(`warning: ${w}`)
   if (opts.includes('--json')) {
     console.log(JSON.stringify(result, null, 1))
@@ -38,6 +38,14 @@ async function main (argv: string[]): Promise<number> {
         const ver = i.version ?? (i.candidates !== undefined ? `{${i.candidates.join(' | ')}}` : '?')
         const adv = fs.map((x) => (i.candidates !== undefined ? `${x.inlinedVersion}: ${x.advisories.join(', ')}` : x.advisories.join(', '))).join('; ')
         console.log(`  ${i.name}@${ver}${adv ? `: ${adv}` : ''}  [${[...new Set(i.evidence.map((e) => e.kind))].join(', ')}]${i.candidates !== undefined ? ' (one of the versions the lockfile pins)' : ''}`)
+        const remedy = fs[0]?.remedy
+        if (remedy !== undefined && remedy !== null) {
+          console.log(remedy.fixedIn !== null
+            ? `    -> fixed in ${p.name}@${remedy.fixedIn}${remedy.fixedIn !== remedy.latest ? ` (latest ${remedy.latest})` : ''}`
+            : remedy.latest === p.version
+              ? `    -> no fixed release yet (${p.name}@${p.version} is the latest)`
+              : `    -> no fixed release yet: ${p.name}@${remedy.latest} (latest) inlines ${remedy.latestInlines === null ? 'a version that could not be told' : remedy.latestInlines.map((v) => `${i.name}@${v}`).join(', ')}`)
+        }
       }
     }
     console.log(`${result.packages.length} packages; ${inlining.length} inline other packages (${inlining.reduce((n, p) => n + p.inlined.length, 0)}, ${result.versionUnknown.length} without a version); ${new Set(result.findings.map((f) => `${f.package}@${f.version}`)).size} inline packages with advisories (${result.findings.length}).`)

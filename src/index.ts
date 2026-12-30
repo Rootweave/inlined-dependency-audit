@@ -12,6 +12,7 @@ import { packageFiles } from './scan.js'
 import { containment, fingerprints } from './winnow.js'
 import { type UpstreamLock } from './upstream.js'
 import { untar } from './fingerprint.js'
+import { findRemedy, type Remedy } from './remedy.js'
 
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
@@ -21,6 +22,7 @@ export { githubRepository, upstreamLock, type UpstreamLock } from './upstream.js
 export { chooseVersion, tokenDistance, tokens, type VersionChoice } from './versions.js'
 export { cachedBytes, type BytesFetcher } from './fingerprint.js'
 export { anchors, containment, fingerprints } from './winnow.js'
+export { compareVersions, findRemedy, inlinedVersions, type Remedy } from './remedy.js'
 
 /**
  * Whether a package's fingerprints say it is in a bundle: at least 20 fingerprints, and 30% of them found, or 50 found
@@ -43,6 +45,8 @@ export interface Finding {
    * `inlinedVersion`, which may or may not be the inlined one.
    */
   candidates?: string[]
+  /** The first later release of the bundling package whose copy is fixed (see remedy.ts); null if unknown. */
+  remedy?: Remedy | null
 }
 
 export interface AuditResult {
@@ -61,7 +65,7 @@ export interface AuditResult {
  * Scans DIR/node_modules and queries OSV for the inlined packages whose versions are known: from the files, else (unless
  * `upstream` is false) from the bundling package's repository lockfile at the commit it was published from.
  */
-export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, bytes?: BytesFetcher, limits?: ScanLimits, upstream?: boolean, deep?: boolean } = {}): Promise<AuditResult> {
+export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, bytes?: BytesFetcher, limits?: ScanLimits, upstream?: boolean, deep?: boolean, remedy?: boolean } = {}): Promise<AuditResult> {
   const fetcher = options.fetch ?? (globalThis.fetch as unknown as Fetcher)
   const warnings: string[] = []
   const notes: string[] = []
@@ -124,6 +128,20 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
         const ids = advisories.get(`${i.name}@${v}`)
         if (ids !== null && ids !== undefined && ids.length > 0) findings.push({ package: p.name, version: p.version, path: p.path, inlined: i.name, inlinedVersion: v, advisories: ids, evidence: i.evidence, ...(i.candidates !== undefined ? { candidates: i.candidates } : {}) })
       }
+    }
+  }
+  // Remedies: per bundling package and inlined package (all its versions' advisories together).
+  if (options.remedy !== false && options.upstream !== false) {
+    const done = new Map<string, Remedy | null>()
+    for (const f of findings) {
+      const key = `${f.package}@${f.version}>${f.inlined}`
+      if (!done.has(key)) {
+        const ids = [...new Set(findings.filter((g) => `${g.package}@${g.version}>${g.inlined}` === key).flatMap((g) => g.advisories))]
+        let r: Remedy | null = null
+        try { r = await findRemedy(f.package, f.version, f.inlined, ids, fetcher, bytes, notes) } catch (e) { notes.push(`${key}: ${e instanceof Error ? e.message : String(e)}`) }
+        done.set(key, r)
+      }
+      f.remedy = done.get(key) ?? null
     }
   }
   return { packages, findings, versionUnknown, notes, warnings: [...warnings, ...errors], incomplete: errors.length > 0 }
