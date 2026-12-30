@@ -44,8 +44,10 @@ export function parseYarnLock (text: string): Map<string, Entry> {
       const bm = /^ {2}(dependencies|optionalDependencies):\s*$/.exec(line)
       if (bm !== null) { inDeps = bm[1] as 'dependencies' | 'optionalDependencies'; continue }
       if (/^ {2}\S/.test(line)) { inDeps = false; continue }
-      const dm = inDeps !== false ? /^ {4}("?[^"\s:]+"?):?\s+"?([^"]+)"?\s*$/.exec(line) : null
-      if (dm !== null) deps.push([unquote(dm[1] as string), (dm[2] as string).replace(/^npm:/, ''), inDeps === 'optionalDependencies'])
+      // "    name range" or '    "name": "range"': the rest of the line, quotes stripped afterwards (a single pattern
+      // with optional quotes and trailing spaces backtracks polynomially on long lines).
+      const dm = inDeps !== false ? /^ {4}("?[^"\s:]+"?):?[ \t]+(\S.*)$/.exec(line) : null
+      if (dm !== null) deps.push([unquote(dm[1] as string), unquote(dm[2] as string).replace(/^npm:/, ''), inDeps === 'optionalDependencies'])
     }
     if (version === '') continue
     // Berry workspaces ("name@workspace:path", version 0.0.0-use.local): the repository's own code, followed.

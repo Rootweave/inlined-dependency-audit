@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- yarn.lock: dependency lines parsed with a linear pattern (code scanning js/polynomial-redos on long lines).
 - `--deep` fingerprints: a JavaScript scanner replaces the single regular expression that lost its place on regex
   literals and backticks inside template expressions (a 5 MB bundle lost all its anchors; recall on the measurement set
   81% -> 86%); regex-or-division by context (`a++ / 2`, `if (x) /re/`, `${/re/}`, keywords as property names),
