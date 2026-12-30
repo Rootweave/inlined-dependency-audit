@@ -19,7 +19,7 @@ export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type In
 export { osvAdvisories, type Fetcher } from './osv.js'
 export { packageFiles, packageRoots, scanNodeModules, type InstalledPackage, type ScanLimits } from './scan.js'
 export { lockedPaths, lockedVersions } from './lockfile.js'
-export { githubRepository, upstreamLock, type UpstreamLock } from './upstream.js'
+export { githubRepository, lockAtRefs, upstreamLock, type UpstreamLock } from './upstream.js'
 export { chooseVersion, tokenDistance, tokens, type VersionChoice } from './versions.js'
 export { cachedBytes, type BytesFetcher } from './fingerprint.js'
 export { anchors, containment, fingerprints } from './winnow.js'

@@ -52,3 +52,15 @@ test('audit: versions from the upstream lockfile at gitHead (single -> version, 
   // Without the upstream step: nothing versioned.
   assert.equal((await auditNodeModules(root, { fetch, upstream: false })).findings.length, 0)
 })
+
+test('lockAtRefs: a repository field and version tags (editor extensions); bad refs skipped', async () => {
+  const { lockAtRefs } = await import('../dist/index.js')
+  const fetch = async (url) => url === 'https://raw.githubusercontent.com/o/ext/v1.2.3/package-lock.json'
+    ? { status: 200, text: async () => JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/ws': { version: '8.0.0' } } }) }
+    : { status: 404, text: async () => '' }
+  const notes = []
+  const lock = await lockAtRefs('pub.ext@1.2.3', { type: 'git', url: 'https://github.com/o/ext.git' }, [['../x', 'tag'], ['v1.2.3', 'tag'], ['1.2.3', 'tag']], fetch, notes)
+  assert.equal(lock.ref, 'v1.2.3')
+  assert.deepEqual([...lock.versions.get('ws')], ['8.0.0'])
+  assert.equal(await lockAtRefs('x', 'https://gitlab.com/o/x', [['v1', 'tag']], fetch, notes), null)
+})

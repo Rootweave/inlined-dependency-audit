@@ -8,6 +8,7 @@
 - Documentation, website, demo and stories folders are not searched (polished ships highlight.js in docs/), unless the
   entry points load them.
 - Registry URLs encode the whole package name.
+- `lockAtRefs`: a repository's lockfile at given refs, for packages without an npm gitHead (editor extensions).
 
 ## 0.1.0 (2026-12-30)
 

@@ -41,20 +41,30 @@ export async function upstreamLock (name: string, version: string, fetcher: Fetc
   let meta: { gitHead?: unknown, repository?: unknown }
   try { meta = JSON.parse(await metaRes.text()) } catch { (errors ?? notes).push(`${name}@${version}: registry metadata not JSON`); return null }
   if (typeof meta !== 'object' || meta === null) { (errors ?? notes).push(`${name}@${version}: registry metadata not an object`); return null }
-  const repository = githubRepository(meta.repository)
-  if (repository === null) { notes.push(`${name}@${version}: no GitHub repository in its metadata`); return null }
-  const dirField = typeof meta.repository === 'object' && meta.repository !== null ? (meta.repository as { directory?: unknown }).directory : undefined
-  const dir = typeof dirField === 'string' && /^[\w./@+-]{1,300}$/.test(dirField) && !dirField.split('/').includes('..') ? dirField.replace(/^\.?\/+/, '').replace(/\/+$/, '') : ''
   const refs: Array<[string, 'gitHead' | 'tag']> = []
   if (typeof meta.gitHead === 'string' && /^[0-9a-f]{40}$/.test(meta.gitHead)) refs.push([meta.gitHead, 'gitHead'])
   refs.push([`v${version}`, 'tag'], [version, 'tag'], [`${name}@${version}`, 'tag'])
+  return await lockAtRefs(`${name}@${version}`, meta.repository, refs, fetcher, notes, errors)
+}
+
+/**
+ * The lockfile of a GitHub repository (an npm `repository` field: URL string or { url, directory }) at the first of
+ * `refs` that has one, next to `directory` or at the root - for packages that are not on npm with a gitHead (editor
+ * extensions: their package.json repository and version tags). `label` names the package in notes.
+ */
+export async function lockAtRefs (label: string, repositoryField: unknown, refs: Array<[string, 'gitHead' | 'tag']>, fetcher: Fetcher, notes: string[], errors?: string[]): Promise<UpstreamLock | null> {
+  const repository = githubRepository(repositoryField)
+  if (repository === null) { notes.push(`${label}: no GitHub repository in its metadata`); return null }
+  const dirField = typeof repositoryField === 'object' && repositoryField !== null ? (repositoryField as { directory?: unknown }).directory : undefined
+  const dir = typeof dirField === 'string' && /^[\w./@+-]{1,300}$/.test(dirField) && !dirField.split('/').includes('..') ? dirField.replace(/^\.?\/+/, '').replace(/\/+$/, '') : ''
   for (const [ref, refKind] of refs) {
+    if (!/^[\w.@/+-]{1,200}$/.test(ref) || ref.split('/').includes('..')) continue
     for (const base of [...new Set([dir === '' ? '' : `${dir}/`, ''])]) {
       for (const lf of LOCKFILES) {
         const file = `${base}${lf}`
         const res = await fetcher(`https://raw.githubusercontent.com/${repository}/${encodeURIComponent(ref).replace(/%2F/g, '/').replace(/%40/g, '@')}/${file}`)
         if (res.status === 404) continue
-        if (res.status !== 200) { (errors ?? notes).push(`${name}@${version}: ${repository} ${file} at ${ref} not read (HTTP ${res.status})`); return null }
+        if (res.status !== 200) { (errors ?? notes).push(`${label}: ${repository} ${file} at ${ref} not read (HTTP ${res.status})`); return null }
         const text = await res.text()
         const versions = lockedVersions(file, text)
         const paths = lockedPaths(file, text)
@@ -62,6 +72,6 @@ export async function upstreamLock (name: string, version: string, fetcher: Fetc
       }
     }
   }
-  notes.push(`${name}@${version}: no lockfile in ${repository} at its gitHead or version tag`)
+  notes.push(`${label}: no lockfile in ${repository} at ${refs.map(([r]) => r).join(', ')}`)
   return null
 }
