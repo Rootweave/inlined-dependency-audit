@@ -5,14 +5,15 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { cachedFetcher } from './cache.js'
-import { auditNodeModules, cachedBytes, type Fetcher } from './index.js'
+import { readFileSync } from 'node:fs'
+import { auditNodeModules, cachedBytes, type Fetcher, toCycloneDX } from './index.js'
 
 async function main (argv: string[]): Promise<number> {
   const dashes = argv.indexOf('--')
   const opts = dashes >= 0 ? argv.slice(0, dashes) : argv
-  const usage = 'usage: inlined-dependency-audit [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]   (DIR: a project with node_modules; default: the current directory)'
+  const usage = 'usage: inlined-dependency-audit [DIR] [--json | --cyclonedx] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]   (DIR: a project with node_modules; default: the current directory)'
   if (opts.some((a) => a === '-h' || a === '--help')) { console.log(usage); return 0 }
-  const flags = ['--json', '--all', '--no-upstream', '--deep', '--no-remedy', '--no-cache']
+  const flags = ['--json', '--cyclonedx', '--all', '--no-upstream', '--deep', '--no-remedy', '--no-cache']
   const unknown = opts.find((a) => a.startsWith('-') && !flags.includes(a))
   if (unknown !== undefined) { console.error(`inlined-dependency-audit: unknown option ${unknown}\n${usage}`); return 2 }
   const args = [...opts.filter((a) => !flags.includes(a)), ...(dashes >= 0 ? argv.slice(dashes + 1) : [])]
@@ -24,7 +25,16 @@ async function main (argv: string[]): Promise<number> {
   const bytes = cachedBytes(opts.includes('--no-cache') ? null : join(cacheDir, 'tarballs'))
   const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream'), deep: opts.includes('--deep'), remedy: !opts.includes('--no-remedy') })
   for (const w of result.warnings) console.error(`warning: ${w}`)
-  if (opts.includes('--json')) {
+  if (opts.includes('--cyclonedx')) {
+    let version = '0.0.0'
+    try { version = String((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown }).version ?? version) } catch {}
+    let root: { name: string, version?: string } = { name: 'project' }
+    try {
+      const pj = JSON.parse(readFileSync(join(args[0] ?? '.', 'package.json'), 'utf8')) as { name?: unknown, version?: unknown }
+      root = { name: typeof pj.name === 'string' ? pj.name : 'project', ...(typeof pj.version === 'string' ? { version: pj.version } : {}) }
+    } catch {}
+    console.log(JSON.stringify(toCycloneDX(result, version, root), null, 1))
+  } else if (opts.includes('--json')) {
     console.log(JSON.stringify(result, null, 1))
   } else {
     const inlining = result.packages.filter((p) => p.inlined.length > 0)

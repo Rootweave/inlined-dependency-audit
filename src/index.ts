@@ -24,6 +24,7 @@ export { chooseVersion, tokenDistance, tokens, type VersionChoice } from './vers
 export { cachedBytes, type BytesFetcher } from './fingerprint.js'
 export { anchors, containment, fingerprints } from './winnow.js'
 export { compareVersions, findRemedy, inlinedVersions, type Remedy } from './remedy.js'
+export { purl, toCycloneDX } from './cyclonedx.js'
 
 /**
  * Whether a package's fingerprints say it is in a bundle: at least 20 fingerprints, and 30% of them found, or 50 found

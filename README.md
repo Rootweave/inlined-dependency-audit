@@ -46,7 +46,7 @@ the bundling package uses the vulnerable code in an exploitable way.
 
 ```
 npm ci && npm run build
-node dist/cli.js [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]
+node dist/cli.js [DIR] [--json | --cyclonedx] [--all] [--no-upstream] [--deep] [--no-remedy] [--no-cache]
 ```
 
 DIR is a project with an installed `node_modules` (npm, Yarn's
@@ -87,6 +87,18 @@ version without the file is out, and the closest one is chosen if it is
 closer than every other by at least 0.02 (token difference). Measured on
 bundles whose comments carry the version (docs/why.md): 18 of 23 such
 choices made, all right; 5 left as candidates.
+
+## CycloneDX SBOM (`--cyclonedx`)
+
+`--cyclonedx` writes a CycloneDX 1.6 SBOM of the installed packages with the
+packages each one has inlined as nested components (purls, and CycloneDX
+`evidence` saying how each was recognized), plus the advisories found as
+`vulnerabilities`. Scanners that read SBOMs then see the inlined packages:
+checked on 2026-12-30 with osv-scanner 2 (`osv-scanner scan source -L
+sbom.cdx.json`), which reported undici 6.21.0 (21 advisories) and satori
+0.15.2 inside `next` 15.5.0. Inlined packages whose version is one of
+several candidates are listed without a version (property `ida:candidates`),
+so that consumers do not report advisories for a guessed version.
 
 ## What to update to
 
