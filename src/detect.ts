@@ -113,7 +113,7 @@ function sourcemapSources (file: string, text: string): string[] {
 // Display names in license banners -> npm names.
 const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js' }
 
-const SKIP_DIRS = /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|__fixtures__|examples?|templates?|benchmarks?)\//
+const SKIP_DIRS = /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|__fixtures__|examples?|templates?|benchmarks?|docs?|website|demos?|stories)\//
 
 // Lines longer than this are not searched for comments and module ids (bundlers write those on short lines; a
 // minified line of megabytes would only cost time).

@@ -24,6 +24,7 @@ test('test, fixture and template directories are not searched; private and stub 
   const files = new Map([
     ['test/fixtures/node_modules/x/index.js', '// node_modules/made-up/index.js\n'],
     ['templates/a.js', '/*! jquery v3.0.0 */'],
+    ['docs/assets/highlight.pack.js', '/*! highlight.js v9.9.0 | BSD3 License */'],
     ['dist/plugins/p/package.json', JSON.stringify({ name: 'p', version: '1.0.0', private: true })],
     ['bin/package.json', JSON.stringify({ name: 'bin', version: '1.0.0' })]
   ])

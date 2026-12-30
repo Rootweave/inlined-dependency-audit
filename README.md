@@ -179,8 +179,8 @@ they import or require, also by the package's own name) do not load is
 marked "only in files the entry points do not load" (`inEntryFiles: false`):
 shipped, but maybe unused. Other files are never marked so: frameworks load
 chunks and compiled modules by computed paths, which this cannot follow.
-Tests, fixtures, examples and templates are not searched, unless the entry
-points load them.
+Tests, fixtures, examples, templates, documentation (`docs/`, `website/`)
+and demos are not searched, unless the entry points load them.
 
 ## Limitations (so far)
 
