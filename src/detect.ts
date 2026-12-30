@@ -10,7 +10,7 @@
 // reported: they are installed separately, where scanners see them.
 
 /** How an inlined package was recognized. */
-export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'vendored-package-json' | 'upstream-lockfile'
+export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'vendored-package-json' | 'upstream-lockfile' | 'module-comparison'
 
 export interface Evidence { kind: EvidenceKind, file: string }
 
@@ -24,6 +24,13 @@ export interface InlinedPackage {
    * of the package: all of them (which one was inlined is not known). `version` is then null.
    */
   candidates?: string[]
+  /**
+   * Where the bundle holds the package's modules (esbuild/Bun comments): the bundle file, the module's path inside
+   * the package, and the module's code as character offsets in the bundle file (up to the next comment). At most 8.
+   */
+  modules?: Array<{ file: string, path: string, start: number, end: number }>
+  /** How `version` was chosen among `candidates`, if it was (see versions.ts). */
+  versionBy?: string
 }
 
 export interface PackageManifest {
@@ -44,7 +51,7 @@ const isVersion = (s: string): boolean => new RegExp(`^${VERSION}$`).test(s)
  * node_modules segment wins (nested installs), with the version from a pnpm (.pnpm/<name>@<version>) or Yarn
  * (.yarn/cache/<name>-npm-<version>-<hash>.zip) directory before it. Null if the path is not in node_modules.
  */
-export function packageOfPath (path: string): { name: string, version: string | null } | null {
+export function packageOfPath (path: string): { name: string, version: string | null, file: string } | null {
   const p = path.replace(/\\/g, '/')
   const i = p.lastIndexOf('node_modules/')
   if (i < 0) return null
@@ -53,6 +60,7 @@ export function packageOfPath (path: string): { name: string, version: string | 
   if (first === '' || first.startsWith('.')) return null
   const name = first.startsWith('@') ? `${first}/${rest[1] ?? ''}` : first
   if (!isName(name) || rest.length < (first.startsWith('@') ? 3 : 2)) return null
+  const file = rest.slice(first.startsWith('@') ? 2 : 1).join('/')
   const before = p.slice(0, i)
   let version: string | null = null
   // pnpm: .pnpm/@scope+name@1.2.3_peer@4.5.6/node_modules/@scope/name/ (also "(peer@4.5.6)" suffixes).
@@ -61,7 +69,7 @@ export function packageOfPath (path: string): { name: string, version: string | 
   // Yarn Berry cache: .yarn/cache/@scope-name-npm-1.2.3-0123456789.zip/node_modules/@scope/name/
   const yarn = new RegExp(String.raw`\.yarn/(?:berry/)?cache/([^/]+)-npm-(${VERSION})-[0-9a-f]+(?:-[0-9a-f]+)?\.zip/$`).exec(before)
   if (yarn !== null && (yarn[1] as string) === name.replace('/', '-')) version = yarn[2] as string
-  return { name, version }
+  return { name, version, file }
 }
 
 /** Sourcemap `sources` (and the files named in an inline data: URL map) of a JavaScript or .map file. */
@@ -90,12 +98,13 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     if (typeof deps === 'object' && deps !== null) for (const n of Object.keys(deps)) declared.add(n)
   }
   const found = new Map<string, InlinedPackage>()
-  const add = (name: string, version: string | null, kind: EvidenceKind, file: string): void => {
-    if (name === self || declared.has(name) || !isName(name)) return
+  const add = (name: string, version: string | null, kind: EvidenceKind, file: string): InlinedPackage | null => {
+    if (name === self || declared.has(name) || !isName(name)) return null
     const key = `${name}@${version ?? ''}`
     let entry = found.get(key)
     if (entry === undefined) { entry = { name, version, evidence: [] }; found.set(key, entry) }
     if (!entry.evidence.some((e) => e.kind === kind && e.file === file) && entry.evidence.length < 20) entry.evidence.push({ kind, file })
+    return entry
   }
   for (const [file, text] of files) {
     if (/(^|\/)package\.json$/.test(file) && file !== 'package.json') {
@@ -113,10 +122,18 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     }
     if (file.endsWith('.map')) continue
     // esbuild/Bun: "// node_modules/x/index.js" on its own line (also "../../node_modules/.pnpm/.../x/...").
-    for (const m of text.matchAll(/^\/\/ ((?:\.\.\/)*(?:[\w.@+-]+\/)*node_modules\/\S+)$/gm)) {
+    const comments = [...text.matchAll(/^\/\/ ((?:\.\.\/)*(?:[\w.@+-]+\/)*(?:node_modules\/\S+|src\/\S+|\S+\.(?:c|m)?[jt]sx?))$/gm)]
+    comments.forEach((m, k) => {
       const pkg = packageOfPath(m[1] as string)
-      if (pkg !== null) add(pkg.name, pkg.version, pkg.version === null ? 'bundler-comment' : 'versioned-path', file)
-    }
+      if (pkg === null) return
+      const entry = add(pkg.name, pkg.version, pkg.version === null ? 'bundler-comment' : 'versioned-path', file)
+      // The module's code: from the end of its comment line to the next comment (any module's, also the bundling
+      // package's own), at most 256 kB.
+      const start = (m.index as number) + m[0].length + 1
+      const next = comments[k + 1]
+      const end = Math.min(next === undefined ? text.length : next.index as number, start + 256 * 1024)
+      if (entry !== null && end > start && (entry.modules ??= []).length < 8) entry.modules.push({ file, path: pkg.file, start, end })
+    })
     // webpack module ids: "./node_modules/x/lib/index.js" as an object key or in a "!*** ... ***!" banner.
     for (const m of text.matchAll(/(?:^|[\s"'!*])\.\/((?:[\w.@+-]+\/)*node_modules\/[^\s"'*]+\.(?:c|m)?js)(?=[\s"'*])/gm)) {
       const pkg = packageOfPath(m[1] as string)
@@ -132,7 +149,10 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
   // A package named both with and without a version: the versioned entries suffice.
   for (const [key, entry] of found) {
     if (entry.version === null && [...found.values()].some((e) => e.name === entry.name && e.version !== null)) {
-      for (const e of found.values()) if (e.name === entry.name && e.version !== null) for (const ev of entry.evidence) if (!e.evidence.some((x) => x.kind === ev.kind && x.file === ev.file) && e.evidence.length < 20) e.evidence.push(ev)
+      for (const e of found.values()) {
+        if (e.name !== entry.name || e.version === null) continue
+        for (const ev of entry.evidence) if (!e.evidence.some((x) => x.kind === ev.kind && x.file === ev.file) && e.evidence.length < 20) e.evidence.push(ev)
+      }
       found.delete(key)
     }
   }

@@ -4,12 +4,18 @@
 import { osvAdvisories, type Fetcher } from './osv.js'
 import { type InstalledPackage, scanNodeModules, type ScanLimits } from './scan.js'
 import { upstreamLock } from './upstream.js'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type BytesFetcher, cachedBytes } from './fingerprint.js'
+import { chooseVersion } from './versions.js'
 
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
 export { packageFiles, packageRoots, scanNodeModules, type InstalledPackage, type ScanLimits } from './scan.js'
 export { lockedVersions } from './lockfile.js'
 export { githubRepository, upstreamLock, type UpstreamLock } from './upstream.js'
+export { chooseVersion, tokenDistance, tokens, type VersionChoice } from './versions.js'
+export { cachedBytes, type BytesFetcher } from './fingerprint.js'
 
 export interface Finding {
   /** The installed package that inlines another. */
@@ -43,7 +49,7 @@ export interface AuditResult {
  * Scans DIR/node_modules and queries OSV for the inlined packages whose versions are known: from the files, else (unless
  * `upstream` is false) from the bundling package's repository lockfile at the commit it was published from.
  */
-export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, limits?: ScanLimits, upstream?: boolean } = {}): Promise<AuditResult> {
+export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, bytes?: BytesFetcher, limits?: ScanLimits, upstream?: boolean } = {}): Promise<AuditResult> {
   const fetcher = options.fetch ?? (globalThis.fetch as unknown as Fetcher)
   const warnings: string[] = []
   const notes: string[] = []
@@ -62,6 +68,25 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
         i.evidence.push({ kind: 'upstream-lockfile', file: where })
         if (versions.length === 1) i.version = versions[0] as string
         else i.candidates = versions
+      }
+      // Several candidates: the bundle's modules of the package compared with each version's files.
+      for (const i of unversioned) {
+        if (i.candidates === undefined || i.modules === undefined) continue
+        const modules: Array<{ path: string, code: string }> = []
+        for (const m of i.modules) {
+          try { modules.push({ path: m.path, code: readFileSync(join(p.path, m.file), 'utf8').slice(m.start, m.end) }) } catch {}
+        }
+        const choice = await chooseVersion(i.name, i.candidates, modules, fetcher, options.bytes ?? cachedBytes(null), notes)
+        const scores = Object.entries(choice.scores).map(([v, d]) => `${v}=${d === null ? 'missing' : d.toFixed(3)}`).join(' ')
+        if (choice.version !== null) {
+          i.version = choice.version
+          delete i.candidates
+          i.versionBy = `closest of the lockfile's versions to the bundled modules (${scores})`
+          i.evidence.push({ kind: 'module-comparison', file: i.modules[0]?.file ?? '' })
+        } else if (choice.remaining.length < i.candidates.length) {
+          i.candidates = choice.remaining
+          i.versionBy = `narrowed by the bundled modules (${scores})`
+        }
       }
     }
   }

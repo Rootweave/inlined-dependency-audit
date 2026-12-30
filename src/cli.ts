@@ -5,7 +5,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { cachedFetcher } from './cache.js'
-import { auditNodeModules, type Fetcher } from './index.js'
+import { auditNodeModules, cachedBytes, type Fetcher } from './index.js'
 
 async function main (argv: string[]): Promise<number> {
   const dashes = argv.indexOf('--')
@@ -19,8 +19,10 @@ async function main (argv: string[]): Promise<number> {
   if (args.length > 1) { console.error(usage); return 2 }
   // Files at commits and npm version metadata are cached for good (XDG_CACHE_HOME or ~/.cache).
   const base = globalThis.fetch as unknown as Fetcher
-  const fetcher = opts.includes('--no-cache') ? base : cachedFetcher(base, join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'inlined-dependency-audit'))
-  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, upstream: !opts.includes('--no-upstream') })
+  const cacheDir = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'inlined-dependency-audit')
+  const fetcher = opts.includes('--no-cache') ? base : cachedFetcher(base, cacheDir)
+  const bytes = cachedBytes(opts.includes('--no-cache') ? null : join(cacheDir, 'tarballs'))
+  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream') })
   for (const w of result.warnings) console.error(`warning: ${w}`)
   if (opts.includes('--json')) {
     console.log(JSON.stringify(result, null, 1))

@@ -8,16 +8,16 @@ import { auditNodeModules, detectInlined, packageOfPath, scanNodeModules } from 
 const names = (list) => list.map((i) => `${i.name}@${i.version ?? '?'}:${[...new Set(i.evidence.map((e) => e.kind))].join('+')}`)
 
 test('packageOfPath: plain, scoped, nested, pnpm (with peer suffixes), Yarn cache', () => {
-  assert.deepEqual(packageOfPath('node_modules/ws/lib/websocket.js'), { name: 'ws', version: null })
-  assert.deepEqual(packageOfPath('../../node_modules/a/node_modules/@scope/b/index.js'), { name: '@scope/b', version: null })
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/undici@6.21.0/node_modules/undici/lib/core/errors.js'), { name: 'undici', version: '6.21.0' })
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/@babel+core@7.24.0_supports-color@9.0.0/node_modules/@babel/core/lib/index.js'), { name: '@babel/core', version: '7.24.0' })
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/react-dom@18.3.1(react@18.3.1)/node_modules/react-dom/index.js'), { name: 'react-dom', version: '18.3.1' })
-  assert.deepEqual(packageOfPath('.yarn/cache/@scope-name-npm-1.2.3-0123abcd.zip/node_modules/@scope/name/index.js'), { name: '@scope/name', version: '1.2.3' })
+  assert.deepEqual(packageOfPath('node_modules/ws/lib/websocket.js'), { name: 'ws', version: null, file: 'lib/websocket.js' })
+  assert.deepEqual(packageOfPath('../../node_modules/a/node_modules/@scope/b/index.js'), { name: '@scope/b', version: null, file: 'index.js' })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/undici@6.21.0/node_modules/undici/lib/core/errors.js'), { name: 'undici', version: '6.21.0', file: 'lib/core/errors.js' })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/@babel+core@7.24.0_supports-color@9.0.0/node_modules/@babel/core/lib/index.js'), { name: '@babel/core', version: '7.24.0', file: 'lib/index.js' })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/react-dom@18.3.1(react@18.3.1)/node_modules/react-dom/index.js'), { name: 'react-dom', version: '18.3.1', file: 'index.js' })
+  assert.deepEqual(packageOfPath('.yarn/cache/@scope-name-npm-1.2.3-0123abcd.zip/node_modules/@scope/name/index.js'), { name: '@scope/name', version: '1.2.3', file: 'index.js' })
   assert.equal(packageOfPath('src/index.js'), null)
   assert.equal(packageOfPath('node_modules/.bin/x'), null)
   // A pnpm directory of another package does not give its version to this one.
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/a@1.0.0/node_modules/b/index.js'), { name: 'b', version: null })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/a@1.0.0/node_modules/b/index.js'), { name: 'b', version: null, file: 'index.js' })
 })
 
 test('detectInlined: bundler comments, versioned paths, sourcemaps, banners, vendored manifests; declared and self skipped', () => {
