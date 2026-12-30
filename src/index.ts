@@ -9,12 +9,12 @@ import { join } from 'node:path'
 import { type BytesFetcher, cachedBytes } from './fingerprint.js'
 import { chooseVersion } from './versions.js'
 import { packageFiles } from './scan.js'
-import { containment, fingerprints } from './winnow.js'
+import { fingerprints } from './winnow.js'
+import { fingerprintVersions, packagePrints } from './deep.js'
 import { type UpstreamLock } from './upstream.js'
-import { untar } from './fingerprint.js'
 import { findRemedy, type Remedy } from './remedy.js'
 
-import { detectInlined, type InlinedPackage, type PackageManifest } from './detect.js'
+import { type InlinedPackage } from './detect.js'
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
 export { packageFiles, packageRoots, scanNodeModules, type InstalledPackage, type ScanLimits } from './scan.js'
@@ -23,16 +23,11 @@ export { githubRepository, upstreamLock, type UpstreamLock } from './upstream.js
 export { chooseVersion, tokenDistance, tokens, type VersionChoice } from './versions.js'
 export { cachedBytes, type BytesFetcher } from './fingerprint.js'
 export { anchors, containment, fingerprints } from './winnow.js'
-export { compareVersions, findRemedy, inlinedVersions, type Remedy } from './remedy.js'
+export { compareVersions, findRemedy, inlinedVersions, inlinedVersionsByPrints, type Remedy } from './remedy.js'
 export { purl, toCycloneDX } from './cyclonedx.js'
 export { entrySpecifiers, reachableFiles } from './reach.js'
 
-/**
- * Whether a package's fingerprints say it is in a bundle: at least 20 fingerprints, and 30% of them found, or 50 found
- * and 15% (large packages that bundlers tree-shake). Measured in docs/why.md.
- */
-export const inBundleByFingerprints = (c: { share: number, matched: number, total: number }): boolean =>
-  c.total >= 20 && (c.share >= 0.3 || (c.matched >= 50 && c.share >= 0.15))
+export { fingerprintVersions, inBundleByFingerprints, packagePrints, type PackagePrints } from './deep.js'
 
 export interface Finding {
   /** The installed package that inlines another. */
@@ -213,12 +208,12 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
     const done = new Map<string, Remedy | null>()
     for (const f of findings) {
       const key = `${f.package}@${f.version}>${f.inlined}`
-      // Fingerprint findings: a later release would need fingerprinting too (not done yet), so no remedy.
-      if (f.evidence.some((e) => e.kind === 'fingerprint')) { f.remedy = null; continue }
+      // Fingerprint findings: later releases are fingerprinted too.
+      const byPrints = f.evidence.some((e) => e.kind === 'fingerprint')
       if (!done.has(key)) {
         const ids = [...new Set(findings.filter((g) => `${g.package}@${g.version}>${g.inlined}` === key).flatMap((g) => g.advisories))]
         let r: Remedy | null = null
-        try { r = await findRemedy(f.package, f.version, f.inlined, ids, fetcher, bytes, notes) } catch (e) { notes.push(`${key}: ${e instanceof Error ? e.message : String(e)}`) }
+        try { r = await findRemedy(f.package, f.version, f.inlined, ids, fetcher, bytes, notes, byPrints ? packagePrints(fetcher, bytes, notes) : undefined) } catch (e) { notes.push(`${key}: ${e instanceof Error ? e.message : String(e)}`) }
         done.set(key, r)
       }
       f.remedy = done.get(key) ?? null
@@ -234,38 +229,7 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
  */
 async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: InstalledPackage) => Promise<UpstreamLock | null>, fetcher: Fetcher, bytes: BytesFetcher, notes: string[], errors: string[], maxFile?: number): Promise<void> {
   await inPool(packages.filter((p) => p.jsBytes >= 100 * 1024), 8, lockOf)
-  const prints = new Map<string, Set<number> | null>()
-  // Candidates that are bundles themselves (pnpm, prettier...) share the libraries they inline with the host and match
-  // through those: they are not fingerprinted.
-  const isBundle = new Map<string, boolean>()
-  const printsOf = async (name: string, version: string): Promise<Set<number> | null> => {
-    const key = `${name}@${version}`
-    if (!prints.has(key)) {
-      let out: Set<number> | null = null
-      try {
-        const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
-        const tarball = res.status === 200 ? (JSON.parse(await res.text()) as { dist?: { tarball?: unknown } }).dist?.tarball : undefined
-        const tgz = typeof tarball === 'string' && tarball.startsWith('https://registry.npmjs.org/') ? await bytes(tarball) : null
-        if (tgz !== null) {
-          out = new Set()
-          const texts = new Map<string, string>()
-          for (const [f, d] of untar(tgz, 16 * 1024 * 1024)) {
-            const rel = f.replace(/^[^/]+\//, '')
-            if (!/\.(c|m)?js(\.map)?$|(^|\/)package\.json$/.test(rel)) continue
-            const text = new TextDecoder().decode(d)
-            texts.set(rel, text)
-            if (!/\.(c|m)?js$/.test(rel) || /\.min\.js$/.test(rel) || /(^|\/)(test|tests|__tests__)\//.test(rel)) continue
-            for (const h of fingerprints(text)) out.add(h)
-          }
-          let manifest: PackageManifest = { name }
-          try { manifest = JSON.parse(texts.get('package.json') ?? '{}') as PackageManifest } catch {}
-          isBundle.set(key, detectInlined(manifest, texts).length >= 10)
-        } else notes.push(`${key}: tarball not read`)
-      } catch (e) { notes.push(`${key}: ${e instanceof Error ? e.message : String(e)}`) }
-      prints.set(key, out)
-    }
-    return prints.get(key) ?? null
-  }
+  const printsOf = packagePrints(fetcher, bytes, notes)
   const MAX_CANDIDATES = 150
   for (const p of packages) {
     if (p.jsBytes < 100 * 1024) continue
@@ -288,13 +252,8 @@ async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: Instal
     for (const name of names) {
       // All the lockfile's versions of the package compete (a fixed one may be the inlined one).
       const all = [...(lock.versions.get(name) ?? [])].sort()
-      if (all.some((v) => isBundle.get(`${name}@${v}`) === true)) { notes.push(`${p.name}@${p.version}: ${name} is itself a bundle of other packages; not looked for by fingerprints`); continue }
-      const scored: Array<{ version: string, share: number, matched: number, total: number }> = []
-      for (const v of all) {
-        const pp = await printsOf(name, v)
-        if (pp !== null) scored.push({ version: v, ...containment(pp, bundle, 1) })
-      }
-      const passing = scored.filter(inBundleByFingerprints).sort((a, b) => b.share - a.share)
+      const { passing, scored, isBundle } = await fingerprintVersions(bundle, name, all, printsOf)
+      if (isBundle) { notes.push(`${p.name}@${p.version}: ${name} is itself a bundle of other packages; not looked for by fingerprints`); continue }
       if (passing.length === 0) continue
       const best = passing[0] as (typeof passing)[number]
       const close = passing.filter((x) => best.share - x.share < 0.02)

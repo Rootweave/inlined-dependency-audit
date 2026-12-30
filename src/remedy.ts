@@ -7,6 +7,7 @@ import { type BytesFetcher, untar } from './fingerprint.js'
 import { osvAdvisories, type Fetcher } from './osv.js'
 import { upstreamLock } from './upstream.js'
 import { chooseVersion } from './versions.js'
+import { fingerprintVersions, type PackagePrints } from './deep.js'
 
 export interface Remedy {
   /** The first release of the bundling package after the installed one whose copy is fixed; null if none is. */
@@ -78,10 +79,28 @@ export async function inlinedVersions (name: string, version: string, inlined: s
 }
 
 /**
+ * The versions of `inlined` that `name@version` contains by code fingerprints (for findings of --deep): among the
+ * versions its upstream lockfile pins, those found (the closest within 0.02). Null if none is found: absence is not
+ * proven by fingerprints (they find about 80% of inlined packages).
+ */
+export async function inlinedVersionsByPrints (name: string, version: string, inlined: string, fetcher: Fetcher, printsOf: (name: string, version: string) => Promise<PackagePrints | null>, notes: string[]): Promise<string[] | null> {
+  if (!isName(name) || !isVersion(version)) return null
+  const host = await printsOf(name, version)
+  if (host === null) return null
+  const lock = await upstreamLock(name, version, fetcher, notes)
+  const versions = [...(lock?.versions.get(inlined) ?? [])].sort(compareVersions)
+  if (versions.length === 0) return null
+  const { passing } = await fingerprintVersions(host.prints, inlined, versions, printsOf)
+  const best = passing[0]
+  if (best === undefined) return null
+  return passing.filter((x) => best.share - x.share < 0.02).map((x) => x.version).sort(compareVersions)
+}
+
+/**
  * The remedy for `name@version` inlining `inlined` with advisories `advisories`: the first fixed later release, and
  * what the latest release inlines. Null if the releases could not be read.
  */
-export async function findRemedy (name: string, version: string, inlined: string, advisories: string[], fetcher: Fetcher, bytes: BytesFetcher, notes: string[]): Promise<Remedy | null> {
+export async function findRemedy (name: string, version: string, inlined: string, advisories: string[], fetcher: Fetcher, bytes: BytesFetcher, notes: string[], printsOf?: (name: string, version: string) => Promise<PackagePrints | null>): Promise<Remedy | null> {
   if (!isName(name) || !isVersion(version)) return null
   // The abbreviated document (versions and dist-tags only; the full one of a package such as next is tens of MB).
   const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}`, { headers: { accept: 'application/vnd.npm.install-v1+json' } })
@@ -96,7 +115,7 @@ export async function findRemedy (name: string, version: string, inlined: string
   const errors: string[] = []
   // Fixed: no inlined copy, or no copy whose version any of the advisories affects.
   const fixedAt = async (v: string): Promise<{ fixed: boolean | null, versions: string[] | null }> => {
-    const versions = await inlinedVersions(name, v, inlined, fetcher, bytes, notes)
+    const versions = printsOf !== undefined ? await inlinedVersionsByPrints(name, v, inlined, fetcher, printsOf, notes) : await inlinedVersions(name, v, inlined, fetcher, bytes, notes)
     if (versions === null) return { fixed: null, versions }
     if (versions.length === 0) return { fixed: true, versions }
     const adv = await osvAdvisories(versions.map((x) => ({ name: inlined, version: x })), fetcher, errors)

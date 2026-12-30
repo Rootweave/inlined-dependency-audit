@@ -136,9 +136,10 @@ next@15.5.0 inlines 42 packages
 
 The release found can be in a later major version; then the installed
 major line is checked as well ("in 1.x: 1.4.2", or "no fixed 1.x
-release"). For findings from `--deep` fingerprints no remedy is computed
-yet (a later release would have to be fingerprinted too), and a later
-release whose files name nothing (minified) counts as unknown, not fixed.
+release"). For findings from `--deep`, later releases are fingerprinted
+too, and a release counts as fixed only if a fixed version of the package is
+found in it (fingerprints do not prove absence). A later release whose files
+name nothing (minified) counts as unknown, not fixed.
 
 ## Bundles that name nothing (`--deep`)
 
