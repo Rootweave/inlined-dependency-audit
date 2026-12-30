@@ -126,7 +126,11 @@ next@15.5.0 inlines 42 packages
     -> no fixed release yet: next@16.5.3 (latest) inlines undici@6.21.0
 ```
 
-The release found can be in a later major version.
+The release found can be in a later major version; then the installed
+major line is checked as well ("in 1.x: 1.4.2", or "no fixed 1.x
+release"). For findings from `--deep` fingerprints no remedy is computed
+yet (a later release would have to be fingerprinted too), and a later
+release whose files name nothing (minified) counts as unknown, not fixed.
 
 ## Bundles that name nothing (`--deep`)
 
