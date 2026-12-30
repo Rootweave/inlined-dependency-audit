@@ -25,6 +25,7 @@ export { cachedBytes, type BytesFetcher } from './fingerprint.js'
 export { anchors, containment, fingerprints } from './winnow.js'
 export { compareVersions, findRemedy, inlinedVersions, type Remedy } from './remedy.js'
 export { purl, toCycloneDX } from './cyclonedx.js'
+export { entrySpecifiers, reachableFiles } from './reach.js'
 
 /**
  * Whether a package's fingerprints say it is in a bundle: at least 20 fingerprints, and 30% of them found, or 50 found
@@ -47,6 +48,8 @@ export interface Finding {
    * `inlinedVersion`, which may or may not be the inlined one.
    */
   candidates?: string[]
+  /** False if the copy is only in files the bundling package's entry points do not load (see reach.ts). */
+  inEntryFiles?: boolean
   /** The first later release of the bundling package whose copy is fixed (see remedy.ts); null if unknown. */
   remedy?: Remedy | null
 }
@@ -174,7 +177,7 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
         const ids = advisories.get(`${i.name}@${v}`)
         // Two copies that turned out to be the same version: one finding.
         if (findings.some((f) => f.path === p.path && f.inlined === i.name && f.inlinedVersion === v)) continue
-        if (ids !== null && ids !== undefined && ids.length > 0) findings.push({ package: p.name, version: p.version, path: p.path, inlined: i.name, inlinedVersion: v, advisories: ids, evidence: i.evidence, ...(i.candidates !== undefined ? { candidates: i.candidates } : {}) })
+        if (ids !== null && ids !== undefined && ids.length > 0) findings.push({ package: p.name, version: p.version, path: p.path, inlined: i.name, inlinedVersion: v, advisories: ids, evidence: i.evidence, ...(i.inEntryFiles === false ? { inEntryFiles: false } : {}), ...(i.candidates !== undefined ? { candidates: i.candidates } : {}) })
       }
     }
   }

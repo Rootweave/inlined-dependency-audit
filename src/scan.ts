@@ -3,6 +3,7 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { detectInlined, type InlinedPackage, type PackageManifest } from './detect.js'
+import { reachableFiles } from './reach.js'
 
 export interface InstalledPackage {
   name: string
@@ -100,7 +101,15 @@ export function scanNodeModules (dir: string, limits: ScanLimits = {}, warnings:
     }
     let jsBytes = 0
     for (const [f, t] of files) if (/\.(c|m)?js$/.test(f)) jsBytes += t.length
-    out.push({ name: manifest.name, version: manifest.version, path: root, inlined: detectInlined(manifest, files), declared: [...declared].sort(), jsBytes })
+    const inlined = detectInlined(manifest, files)
+    if (inlined.length > 0) {
+      const reachable = reachableFiles(manifest, files)
+      for (const i of inlined) {
+        const shown = i.evidence.filter((e) => e.kind !== 'upstream-lockfile').map((e) => e.file.replace(/\.map$/, ''))
+        i.inEntryFiles = shown.length === 0 || shown.some((f) => reachable.has(f) || !files.has(f))
+      }
+    }
+    out.push({ name: manifest.name, version: manifest.version, path: root, inlined, declared: [...declared].sort(), jsBytes })
   }
   return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : 1))
 }

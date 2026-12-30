@@ -47,7 +47,7 @@ async function main (argv: string[]): Promise<number> {
         const fs = found.filter((x) => x.inlined === i.name && (x.inlinedVersion === i.version || i.candidates?.includes(x.inlinedVersion)))
         const ver = i.version ?? (i.candidates !== undefined ? `{${i.candidates.join(' | ')}}` : '?')
         const adv = fs.map((x) => (i.candidates !== undefined ? `${x.inlinedVersion}: ${x.advisories.join(', ')}` : x.advisories.join(', '))).join('; ')
-        console.log(`  ${i.name}@${ver}${adv ? `: ${adv}` : ''}  [${[...new Set(i.evidence.map((e) => e.kind))].join(', ')}]${i.candidates !== undefined ? ' (one of the versions the lockfile pins)' : ''}`)
+        console.log(`  ${i.name}@${ver}${adv ? `: ${adv}` : ''}  [${[...new Set(i.evidence.map((e) => e.kind))].join(', ')}]${i.candidates !== undefined ? ' (one of the versions the lockfile pins)' : ''}${i.inEntryFiles === false ? ' (only in files the entry points do not load)' : ''}`)
         const remedy = fs[0]?.remedy
         if (remedy !== undefined && remedy !== null) {
           console.log(remedy.fixedIn !== null

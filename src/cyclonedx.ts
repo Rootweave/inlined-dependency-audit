@@ -39,7 +39,8 @@ function inlinedComponent (host: string, i: InlinedPackage): object {
     properties: [
       { name: 'ida:inlined-into', value: host },
       ...(i.candidates !== undefined ? [{ name: 'ida:candidates', value: i.candidates.join(' ') }] : []),
-      ...(i.versionBy !== undefined ? [{ name: 'ida:version-by', value: i.versionBy }] : [])
+      ...(i.versionBy !== undefined ? [{ name: 'ida:version-by', value: i.versionBy }] : []),
+      ...(i.inEntryFiles === false ? [{ name: 'ida:in-entry-files', value: 'false' }] : [])
     ]
   }
 }

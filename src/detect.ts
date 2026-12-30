@@ -33,6 +33,11 @@ export interface InlinedPackage {
   /** How `version` was chosen among `candidates`, if it was (see versions.ts). */
   versionBy?: string
   /**
+   * False if every file that shows the package (the .js file of a .map) is one that the package's entry points do not
+   * load (reach.ts): shipped, but maybe unused (a UMD or .min.js build for CDNs). Set by the scan.
+   */
+  inEntryFiles?: boolean
+  /**
    * For a package named without a version: where its copy sits in the bundler's input (the node_modules path before
    * it, e.g. "node_modules/send/node_modules/"), so that two copies of one package are told apart.
    */
@@ -108,6 +113,8 @@ function sourcemapSources (file: string, text: string): string[] {
 // Display names in license banners -> npm names.
 const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js' }
 
+const SKIP_DIRS = /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|__fixtures__|examples?|templates?|benchmarks?)\//
+
 // Lines longer than this are not searched for comments and module ids (bundlers write those on short lines; a
 // minified line of megabytes would only cost time).
 const MAX_LINE = 4096
@@ -144,11 +151,14 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     return { entry: add(pkg.name, pkg.version, k, file, pkg.copy, rawCopy), pkg }
   }
   for (const [file, text] of files) {
+    // Tests, fixtures, examples and templates are not what the package runs (and name made-up packages).
+    if (SKIP_DIRS.test(file)) continue
     if (/(^|\/)package\.json$/.test(file) && file !== 'package.json') {
       // A vendored copy keeps its manifest (Next.js: dist/compiled/<pkg>/package.json).
       try {
-        const m = JSON.parse(text) as { name?: unknown, version?: unknown }
-        if (typeof m.name === 'string' && typeof m.version === 'string' && isVersion(m.version)) add(m.name, m.version, 'vendored-package-json', file)
+        const m = JSON.parse(text) as { name?: unknown, version?: unknown, private?: unknown }
+        // Not the package's own sub-manifests: private ones (internal plugins) and directory stubs ("bin", "dist").
+        if (typeof m.name === 'string' && typeof m.version === 'string' && isVersion(m.version) && m.private !== true && !/^(?:bin|dist|lib|src|esm|cjs|es|build|types|module|node|browser)$/.test(m.name)) add(m.name, m.version, 'vendored-package-json', file)
       } catch {}
       continue
     }

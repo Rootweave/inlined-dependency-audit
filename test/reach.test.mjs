@@ -1,0 +1,31 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { detectInlined, entrySpecifiers, reachableFiles } from '../dist/index.js'
+
+test('entrySpecifiers: main (default index.js), module, browser, bin, exports (nested, no patterns)', () => {
+  assert.deepEqual(entrySpecifiers({ exports: { '.': { import: './esm/i.mjs', require: './cjs/i.js' }, './x/*': './x/*.js' }, bin: { t: 'bin/t.js' } }), ['index.js', 'bin/t.js', './esm/i.mjs', './cjs/i.js'])
+})
+
+test('reachableFiles follows relative requires and imports; the .min.js build is not reached', () => {
+  const files = new Map([
+    ['package.json', '{}'],
+    ['dist/index.js', 'const a = require("./a"); import("../lib/b.mjs"); export * from "./c/index.js"'],
+    ['dist/a.js', 'module.exports = require("ws")'],
+    ['lib/b.mjs', 'import x from "./d"'], ['lib/d.js', ''],
+    ['dist/c/index.js', ''],
+    ['dist/index.min.js', '// node_modules/lodash/lodash.js\nvar x']
+  ])
+  const r = reachableFiles({ main: 'dist/index.js' }, files)
+  assert.deepEqual([...r].sort(), ['dist/a.js', 'dist/c/index.js', 'dist/index.js', 'lib/b.mjs', 'lib/d.js'])
+  assert.equal(detectInlined({ name: 'h' }, files)[0].name, 'lodash')
+})
+
+test('test, fixture and template directories are not searched; private and stub sub-manifests are not vendored copies', () => {
+  const files = new Map([
+    ['test/fixtures/node_modules/x/index.js', '// node_modules/made-up/index.js\n'],
+    ['templates/a.js', '/*! jquery v3.0.0 */'],
+    ['dist/plugins/p/package.json', JSON.stringify({ name: 'p', version: '1.0.0', private: true })],
+    ['bin/package.json', JSON.stringify({ name: 'bin', version: '1.0.0' })]
+  ])
+  assert.deepEqual(detectInlined({ name: 'h' }, files), [])
+})
