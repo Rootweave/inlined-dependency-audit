@@ -15,7 +15,7 @@ const cache = join(homedir(), '.cache', 'inlined-dependency-audit')
 const fetcher = cachedFetcher(globalThis.fetch, cache)
 const bytes = cachedBytes(join(cache, 'tarballs'))
 const pkgPrints = async (name, version) => {
-  const r = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
+  const r = await fetcher(`https://registry.npmjs.org/${name.replaceAll('/', '%2F')}/${encodeURIComponent(version)}`)
   if (r.status !== 200) return null
   const t = JSON.parse(await r.text()).dist?.tarball
   const tgz = t ? await bytes(t) : null

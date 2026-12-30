@@ -15,7 +15,7 @@ for (const name of names) {
   if (done.has(name)) continue
   const rec = { name }
   try {
-    const meta = await (await fetch(`https://registry.npmjs.org/${name.replace('/', '%2F')}/latest`)).json()
+    const meta = await (await fetch(`https://registry.npmjs.org/${name.replaceAll('/', '%2F')}/latest`)).json()
     rec.version = meta.version
     const declared = new Set(Object.keys({ ...meta.dependencies, ...meta.optionalDependencies, ...meta.peerDependencies }))
     rec.declared = declared.size

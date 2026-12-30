@@ -44,7 +44,7 @@ export function compareVersions (a: string, b: string): number {
 /** The versions of `inlined` that `name@version` inlines: [] if none, null if that cannot be told. */
 export async function inlinedVersions (name: string, version: string, inlined: string, fetcher: Fetcher, bytes: BytesFetcher, notes: string[]): Promise<string[] | null> {
   if (!isName(name) || !isVersion(version)) return null
-  const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
+  const res = await fetcher(`https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`)
   if (res.status !== 200) { notes.push(`${name}@${version}: registry metadata not read (HTTP ${res.status})`); return null }
   const manifest = JSON.parse(await res.text()) as PackageManifest & { dist?: { tarball?: unknown } }
   const tarball = manifest.dist?.tarball
@@ -103,7 +103,7 @@ export async function inlinedVersionsByPrints (name: string, version: string, in
 export async function findRemedy (name: string, version: string, inlined: string, advisories: string[], fetcher: Fetcher, bytes: BytesFetcher, notes: string[], printsOf?: (name: string, version: string) => Promise<PackagePrints | null>): Promise<Remedy | null> {
   if (!isName(name) || !isVersion(version)) return null
   // The abbreviated document (versions and dist-tags only; the full one of a package such as next is tens of MB).
-  const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}`, { headers: { accept: 'application/vnd.npm.install-v1+json' } })
+  const res = await fetcher(`https://registry.npmjs.org/${encodeURIComponent(name)}`, { headers: { accept: 'application/vnd.npm.install-v1+json' } })
   if (res.status !== 200) { notes.push(`${name}: registry versions not read (HTTP ${res.status})`); return null }
   const doc = JSON.parse(await res.text()) as { versions?: Record<string, unknown>, 'dist-tags'?: Record<string, unknown> }
   const latestTag = doc['dist-tags']?.latest

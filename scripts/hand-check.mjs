@@ -1,7 +1,7 @@
 import { cachedBytes, literals, untar } from '../dist/fingerprint.js'
 const [pkg, ver, cand, cver] = process.argv.slice(2)
 const bytes = cachedBytes('/tmp/npm-bundled-cache')
-const meta = async (n, v) => (await fetch(`https://registry.npmjs.org/${n.replace('/', '%2F')}/${v}`)).json()
+const meta = async (n, v) => (await fetch(`https://registry.npmjs.org/${n.replaceAll('/', '%2F')}/${v}`)).json()
 const pm = await meta(pkg, ver); const cm = await meta(cand, cver)
 const files = untar(await bytes(pm.dist.tarball), 32 * 1024 * 1024)
 const byFile = new Map()

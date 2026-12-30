@@ -17,7 +17,7 @@ for (const name of readFileSync(namesFile, 'utf8').split('\n').filter(Boolean)) 
   if (done.has(name)) continue
   const rec = { name }
   try {
-    const latest = await (await fetch(`https://registry.npmjs.org/${name.replace('/', '%2F')}/latest`)).json()
+    const latest = await (await fetch(`https://registry.npmjs.org/${name.replaceAll('/', '%2F')}/latest`)).json()
     rec.version = latest.version
     const tgz = await bytes(latest.dist.tarball)
     const files = new Map()

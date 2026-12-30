@@ -19,7 +19,7 @@ for (const p of r.packages) {
   const bundle = new Set()
   for (const [f, t] of packageFiles(p.path)) if (/\.(c|m)?js$/.test(f)) for (const h of fingerprints(t)) bundle.add(h)
   for (const i of versioned) {
-    const meta = await fetcher(`https://registry.npmjs.org/${i.name.replace('/', '%2F')}/${encodeURIComponent(i.version)}`)
+    const meta = await fetcher(`https://registry.npmjs.org/${i.name.replaceAll('/', '%2F')}/${encodeURIComponent(i.version)}`)
     const tarball = meta.status === 200 ? JSON.parse(await meta.text()).dist?.tarball : null
     const tgz = tarball ? await bytes(tarball) : null
     if (!tgz) { tally.unreadable++; continue }

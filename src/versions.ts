@@ -55,7 +55,7 @@ export async function chooseVersion (name: string, candidates: string[], modules
   if (!isName(name) || !candidates.every(isVersion)) return { version: null, remaining: candidates, scores }
   for (const v of candidates) {
     try {
-      const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(v)}`)
+      const res = await fetcher(`https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(v)}`)
       if (res.status !== 200) { notes.push(`${name}@${v}: registry metadata not read (HTTP ${res.status})`); return { version: null, remaining: candidates, scores } }
       const tarball = (JSON.parse(await res.text()) as { dist?: { tarball?: unknown } }).dist?.tarball
       if (typeof tarball !== 'string' || !tarball.startsWith('https://registry.npmjs.org/')) { notes.push(`${name}@${v}: no registry tarball`); return { version: null, remaining: candidates, scores } }

@@ -32,7 +32,7 @@ export function githubRepository (repository: unknown): string | null {
 /** The upstream lockfile of `name@version`, or null with the reason in `notes`. */
 export async function upstreamLock (name: string, version: string, fetcher: Fetcher, notes: string[], errors?: string[]): Promise<UpstreamLock | null> {
   if (!isName(name) || !isVersion(version)) { notes.push(`${name}@${version}: not a registry package name and version`); return null }
-  const metaRes = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
+  const metaRes = await fetcher(`https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`)
   if (metaRes.status !== 200) {
     // 404: not on the registry (a private or local package); anything else is an error (the result is incomplete).
     ;(metaRes.status === 404 ? notes : errors ?? notes).push(`${name}@${version}: registry metadata not read (HTTP ${metaRes.status})`)

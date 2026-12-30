@@ -24,7 +24,7 @@ export function packagePrints (fetcher: Fetcher, bytes: BytesFetcher, notes: str
     const key = `${name}@${version}`
     if (!isName(name) || !isVersion(version)) return null
     try {
-      const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
+      const res = await fetcher(`https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`)
       const tarball = res.status === 200 ? (JSON.parse(await res.text()) as { dist?: { tarball?: unknown } }).dist?.tarball : undefined
       const tgz = typeof tarball === 'string' && tarball.startsWith('https://registry.npmjs.org/') ? await bytes(tarball) : null
       if (tgz === null) { (errors ?? notes).push(`${key}: tarball not read`); return null }

@@ -16,7 +16,7 @@ const bytes = cachedBytes('/tmp/npm-bundled-cache')
 const UA = { 'user-agent': 'npm-bundled-measurement' }
 const getText = async (url) => { try { const r = await fetch(url, { headers: UA }); return r.ok ? await r.text() : null } catch { return null } }
 const getJson = async (url) => { const t = await getText(url); try { return t === null ? null : JSON.parse(t) } catch { return null } }
-const enc = (n) => n.replace('/', '%2F')
+const enc = (n) => n.replaceAll('/', '%2F')
 
 function lockedAll (file, text) {
   const out = new Map()
