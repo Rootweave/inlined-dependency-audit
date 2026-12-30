@@ -28,13 +28,13 @@ In a project with `next` 16.5.3, `vite` 8.4.6, `storybook` 11.1.2 and
 
 ```
 $ inlined-dependency-audit
-next@16.5.3 inlines 41 packages
+next@16.5.3 inlines 40 packages
   satori@0.29.0: GHSA-wx4j-mvgx-mqwp  [versioned-path]
   undici@6.21.0: GHSA-2m5v-pch6-74hx, GHSA-2mjp-6q6p-2qxm, ... (21 advisories)  [versioned-path]
-storybook@11.1.2 inlines 291 packages
-  react-router@6.15.0: GHSA-2j2x-hqr9-3h42, GHSA-337j-9hxr-rhxg, ... (6 advisories)  [bundler-comment, upstream-lockfile]
+storybook@11.1.2 inlines 338 packages
   launch-editor@2.14.1: GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw  [bundler-comment, upstream-lockfile]
-  picomatch@{2.3.1 | 4.0.3 | 4.0.4 | 4.0.7}: 2.3.1: ...; 4.0.3: ...  [bundler-comment, upstream-lockfile] (one of the versions the lockfile pins)
+  picomatch@2.3.1: GHSA-3v7f-55p6-f55p, GHSA-c2c7-rcm5-vvqj  [bundler-comment, upstream-lockfile, module-comparison]
+  react-router@6.15.0: GHSA-2j2x-hqr9-3h42, GHSA-337j-9hxr-rhxg, ... (6 advisories)  [bundler-comment, upstream-lockfile]
 vite@8.4.6 inlines 98 packages
   postcss-selector-parser@7.1.6: GHSA-67xj-gfww-g738  [versioned-path]
 ```
@@ -45,8 +45,9 @@ ships postcss-selector-parser 7.1.6 in `dist/node/chunks/build.js`. Neither
 is a declared dependency, so `npm audit` reports neither. storybook's
 bundles name react-router without a version; its repository's lockfile at
 the commit that 11.1.2 was published from pins react-router 6.15.0 and
-nothing else. An advisory here
-means that the inlined version is in an advisory's affected range, not that
+nothing else; it pins four versions of picomatch, and the modules in one
+of storybook's chunks match 2.3.1 (another chunk holds a 4.x copy). An
+advisory here means that the inlined version is in an advisory's affected range, not that
 the bundling package uses the vulnerable code in an exploitable way.
 
 ## Usage (on `main`)
@@ -57,10 +58,9 @@ node dist/cli.js [DIR] [--json | --cyclonedx] [--all] [--no-upstream] [--deep] [
 ```
 
 DIR is a project with an installed `node_modules` (npm, Yarn's
-`node_modules` linker, pnpm, Bun including its isolated store). Exit status
-2 also when a registry or GitHub answer other than "not found" could not be
-read. `--all` lists every inlined package, not
-only those with advisories. Exit status: 2 if an OSV answer could not be
+`node_modules` linker, pnpm, Bun including its isolated store). `--all`
+lists every inlined package, not only those with advisories. Exit status: 2
+if an OSV, registry or GitHub answer (other than "not found") could not be
 read (the result is incomplete), else 1 if an inlined package has
 advisories, else 0. Contacted: api.osv.dev, and for versions (unless
 `--no-upstream`) registry.npmjs.org and raw.githubusercontent.com. Files at
@@ -80,7 +80,8 @@ From what the published files say exactly:
   `.yarn/cache/<pkg>-npm-<version>-<checksum>-<hash>.zip/`;
 - license banners that bundlers keep (`/*! name v1.2.3`, `@license name v1.2.3`;
   React's banners name their package on the next line; a banner with the
-  package's own version is taken for the package itself);
+  package's own version and a name that is part of its own, such as
+  `Engine.IO` in `engine.io-client`, is taken for the package itself);
 - `package.json` files of vendored copies (`next/dist/compiled/<pkg>/`).
 
 Packages the bundling package declares as dependencies are not reported:
@@ -164,8 +165,9 @@ entry points (`main`, `module`, `browser`, `bin`, `exports`, and the files
 they import or require, also by the package's own name) do not load is
 marked "only in files the entry points do not load" (`inEntryFiles: false`):
 shipped, but maybe unused. Other files are never marked so: frameworks load
-chunks and compiled modules by computed paths, which this cannot follow. Tests, fixtures, examples and templates are not
-searched.
+chunks and compiled modules by computed paths, which this cannot follow.
+Tests, fixtures, examples and templates are not searched, unless the entry
+points load them.
 
 ## Limitations (so far)
 
@@ -175,17 +177,19 @@ searched.
   itself a bundle (it inlines 10 or more packages, like `pnpm`) is not
   looked for, since it would match through the libraries it shares with the
   host (noted in the JSON output's `notes`). At most 150 packages with
-  advisories are looked for per bundling package. Planned: an index of popular bundling packages that says which
-  of their releases inline a fixed version.
+  advisories are looked for per bundling package. Planned: an index of
+  popular bundling packages that says which of their releases inline a
+  fixed version (docs/design-index.md).
 - Most bundler comments name a package without its version. With the
-  upstream lockfiles, 124 of 742 inlined packages in the example project are
+  upstream lockfiles, 6 of 791 inlined packages in the example project are
   left without one (no lockfile at the published commit, or the package not
   in it); they are listed in the JSON output (`versionUnknown`) and not
-  checked against OSV. Where the lockfile pins several versions and the
-  modules do not decide, all candidates are reported.
+  checked against OSV. Where the lockfile pins several versions and neither
+  install paths nor modules decide, all candidates are reported.
 - The lockfile at the published commit says what the build could have used;
-  if the published files were built differently, the version can differ (2
-  of 124 measured cases had the inlined version missing from the lockfile).
+  if the published files were built differently, the version can differ (in
+  2 of 124 cases measured against versions that the bundles state, the
+  stated version was not in the lockfile).
 - License banners use display names (`jQuery`); they are lowercased and kept
   only if they are valid npm package names.
 
