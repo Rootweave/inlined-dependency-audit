@@ -112,3 +112,13 @@ for "no lockfile", and "fixed in" answers for later releases whose files name no
 On a project with 2,348 installed packages (@angular/cli, jest, webpack, eslint, gatsby, nx...): 5 s without
 network, about a minute with upstream lockfiles and remedies (first run); @parcel/* packages (via gatsby) inline
 vulnerable copies of ws, launch-editor, shell-quote, follow-redirects and others, most with no fixed release yet.
+
+## The tool on the top 500 (2026-12-30, scripts/top-packages.mjs, docs/measurements/tool-top500-2026-12-30.jsonl)
+
+Default mode (exact sources, upstream lockfile, module comparison; not --deep), latest release of each of the 500
+npm packages with the most dependent packages (489 readable): 32 inline other npm packages, 991 inlined packages in
+all (906 with a version, 67 with candidate versions, the rest without); 8 inline versions with OSV advisories:
+storybook 11.1.2 (react-router 6.15.0, @remix-run/router 1.8.0, launch-editor 2.14.1, cross-spawn 7.0.6,
+brace-expansion 2.0.1, minimatch 9.0.5, es-toolkit 1.52.0), @storybook/addon-docs, @storybook/react, next 16.5.3
+(undici 6.21.0, satori 0.29.0), playwright 1.66.1 (minimatch 11.0.10, semver 6.3.1), prettier 3.10.3 (minimatch
+11.0.6), vite 8.4.6 (postcss-selector-parser 7.1.6), rollup-plugin-typescript2 0.37.0 (lodash 4.17.21).

@@ -14,6 +14,13 @@ copy.
 This tool finds the npm packages that your installed packages have inlined,
 and their OSV advisories.
 
+Measured on 2026-12-30 with this tool (default mode) on the latest release of
+the 500 npm packages with the most dependent packages
+(`docs/measurements/tool-top500-2026-12-30.jsonl`): 32 inline other npm
+packages (991 inlined packages), and 8 inline versions with OSV advisories:
+`storybook`, `@storybook/addon-docs`, `@storybook/react`, `next`,
+`playwright`, `prettier`, `vite` and `rollup-plugin-typescript2`.
+
 ## Example (2026-12-30)
 
 In a project with `next` 16.5.3, `vite` 8.4.6, `storybook` 11.1.2 and
