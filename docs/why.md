@@ -101,3 +101,14 @@ packages that the bundles name as positives and a sample of the lockfile's other
   rollup-plugin-typescript2~lodash 0.520.
 - Known false positive in the tool's first deep run: next "inlines pnpm 12.9.1" (0.522): pnpm is itself a bundle of
   common libraries that next also ships. Open: discount candidates that are bundles themselves.
+
+## Independent review 1 (2026-12-30) and a large project
+
+A review found 12 defects, all fixed the same day: copies of one package in different paths pooled into one version
+(storybook's picomatch 2.3.1 copy disappeared behind 4.x), Yarn cache checksums read as pre-release versions (false
+advisories), quadratic regular expressions on hostile files, Rolldown `//#region` comments not read (storybook: 25
+inlined packages missed), a tar parser that could loop, React banners attributed to `react`, upstream errors taken
+for "no lockfile", and "fixed in" answers for later releases whose files name nothing.
+On a project with 2,348 installed packages (@angular/cli, jest, webpack, eslint, gatsby, nx...): 5 s without
+network, about a minute with upstream lockfiles and remedies (first run); @parcel/* packages (via gatsby) inline
+vulnerable copies of ws, launch-editor, shell-quote, follow-redirects and others, most with no fixed release yet.
