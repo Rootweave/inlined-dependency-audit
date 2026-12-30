@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { detectInlined, entrySpecifiers, reachableFiles } from '../dist/index.js'
 
 test('entrySpecifiers: main (default index.js), module, browser, bin, exports (nested, no patterns)', () => {
-  assert.deepEqual(entrySpecifiers({ exports: { '.': { import: './esm/i.mjs', require: './cjs/i.js' }, './x/*': './x/*.js' }, bin: { t: 'bin/t.js' } }), ['index.js', 'bin/t.js', './esm/i.mjs', './cjs/i.js'])
+  assert.deepEqual(entrySpecifiers({ exports: { '.': { import: './esm/i.mjs', require: './cjs/i.js' }, './x/*': './x/*.js' }, bin: { t: 'bin/t.js' } }), ['index.js', 'bin/t.js', './esm/i.mjs', './cjs/i.js', './x/*.js'])
 })
 
 test('reachableFiles follows relative requires and imports; the .min.js build is not reached', () => {
@@ -28,4 +28,10 @@ test('test, fixture and template directories are not searched; private and stub 
     ['bin/package.json', JSON.stringify({ name: 'bin', version: '1.0.0' })]
   ])
   assert.deepEqual(detectInlined({ name: 'h' }, files), [])
+})
+
+test('reachableFiles: subpath patterns and the package own name', () => {
+  const files = new Map([['dist/internal/a.js', ''], ['dist/main.js', 'require("host/dist/compiled/og/index.js")'], ['dist/compiled/og/index.js', ''], ['dist/other.js', '']])
+  const r = reachableFiles({ name: 'host', main: 'dist/main.js', exports: { './internal/*': './dist/internal/*.js' } }, files)
+  assert.deepEqual([...r].sort(), ['dist/compiled/og/index.js', 'dist/internal/a.js', 'dist/main.js'])
 })

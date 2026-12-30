@@ -106,7 +106,11 @@ export function scanNodeModules (dir: string, limits: ScanLimits = {}, warnings:
       const reachable = reachableFiles(manifest, files)
       for (const i of inlined) {
         const shown = i.evidence.filter((e) => e.kind !== 'upstream-lockfile').map((e) => e.file.replace(/\.map$/, ''))
-        i.inEntryFiles = shown.length === 0 || shown.some((f) => reachable.has(f) || !files.has(f))
+        // Conservative: only files that look like standalone builds (.min.js, UMD, IIFE, .global.js) and that nothing
+        // reaches count as unused; frameworks load chunks and compiled modules by computed paths, which the
+        // reachability does not see.
+        const standalone = (f: string): boolean => /\.min\.(?:c|m)?js$|(?:^|[./-])umd(?:[./-]|$)|\.global\.js$|\.iife\./.test(f)
+        i.inEntryFiles = shown.length === 0 || shown.some((f) => reachable.has(f) || !files.has(f) || !standalone(f))
       }
     }
     out.push({ name: manifest.name, version: manifest.version, path: root, inlined, declared: [...declared].sort(), jsBytes })

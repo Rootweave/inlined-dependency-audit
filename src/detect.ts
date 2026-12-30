@@ -33,8 +33,8 @@ export interface InlinedPackage {
   /** How `version` was chosen among `candidates`, if it was (see versions.ts). */
   versionBy?: string
   /**
-   * False if every file that shows the package (the .js file of a .map) is one that the package's entry points do not
-   * load (reach.ts): shipped, but maybe unused (a UMD or .min.js build for CDNs). Set by the scan.
+   * False if every file that shows the package (the .js file of a .map) is a standalone build (.min.js, UMD, IIFE)
+   * that the package's entry points do not load (reach.ts): shipped, but maybe unused. Set by the scan.
    */
   inEntryFiles?: boolean
   /**

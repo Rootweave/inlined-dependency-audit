@@ -17,7 +17,7 @@ export function entrySpecifiers (manifest: PackageManifest & { main?: unknown, m
   }
   out.push(typeof manifest.main === 'string' ? manifest.main : 'index.js')
   strings(manifest.module); strings(manifest.browser); strings(manifest.bin); strings(manifest.exports)
-  return out.filter((s) => !s.includes('*'))
+  return out
 }
 
 const normalize = (parts: string[]): string | null => {
@@ -39,18 +39,26 @@ export function reachableFiles (manifest: PackageManifest, files: Map<string, st
   }
   const seen = new Set<string>()
   const queue: string[] = []
+  const enqueue = (f: string | null): void => { if (f !== null && !seen.has(f)) { seen.add(f); queue.push(f) } }
   for (const spec of entrySpecifiers(manifest as never)) {
-    const f = resolve('', spec.replace(/^\.\//, ''))
-    if (f !== null && !seen.has(f)) { seen.add(f); queue.push(f) }
+    const s = spec.replace(/^\.\//, '')
+    if (s.includes('*')) {
+      // Subpath patterns ("./internal/*": "./dist/internal/*.js"): every file the pattern matches.
+      const [pre = '', post = ''] = s.split('*', 2)
+      for (const f of files.keys()) if (f.startsWith(pre) && f.endsWith(post) && f.length >= pre.length + post.length) enqueue(f)
+    } else enqueue(resolve('', s))
   }
+  const self = typeof manifest.name === 'string' ? manifest.name : null
   for (let k = 0; k < queue.length && seen.size < limit; k++) {
     const file = queue[k] as string
     const text = files.get(file) ?? ''
     const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : ''
     // require("./x"), import("./x"), import ... from "./x", export ... from "./x", import "./x".
-    for (const m of text.matchAll(/(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(["'])(\.{1,2}\/[^"'\n]{1,300})\1/g)) {
-      const f = resolve(dir, m[2] as string)
-      if (f !== null && !seen.has(f)) { seen.add(f); queue.push(f) }
+    // Also the package's own files by its name: require("next/dist/compiled/x").
+    for (const m of text.matchAll(/(?:\brequire(?:\.resolve)?\s*\(\s*|\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(["'])((?:\.{1,2}\/|@?[\w.-]+(?:\/[\w.-]+)?\/)[^"'\n]{0,300})\1/g)) {
+      const spec = m[2] as string
+      if (spec.startsWith('.')) { enqueue(resolve(dir, spec)); continue }
+      if (self !== null && spec.startsWith(`${self}/`)) enqueue(resolve('', spec.slice(self.length + 1)))
     }
   }
   return seen

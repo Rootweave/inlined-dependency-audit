@@ -151,11 +151,13 @@ of every vulnerable candidate (cached): the first run on a project with
 `next` took about five minutes.
 
 Packages often ship extra builds next to the ones Node or a bundler loads
-(a UMD or `.min.js` copy for CDNs). An inlined package found only in files
-that the package's entry points (`main`, `module`, `browser`, `bin`,
-`exports`, and the relative files they import or require) do not load is
+(a UMD or `.min.js` copy for CDNs). An inlined package found only in such
+standalone builds (`.min.js`, UMD, IIFE, `.global.js`) that the package's
+entry points (`main`, `module`, `browser`, `bin`, `exports`, and the files
+they import or require, also by the package's own name) do not load is
 marked "only in files the entry points do not load" (`inEntryFiles: false`):
-shipped, but maybe unused. Tests, fixtures, examples and templates are not
+shipped, but maybe unused. Other files are never marked so: frameworks load
+chunks and compiled modules by computed paths, which this cannot follow. Tests, fixtures, examples and templates are not
 searched.
 
 ## Limitations (so far)
