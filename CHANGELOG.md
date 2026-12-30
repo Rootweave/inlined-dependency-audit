@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `--deep` fingerprints: a JavaScript scanner replaces the single regular expression that lost its place on regex
+  literals and backticks inside template expressions (a 5 MB bundle lost all its anchors; recall on the measurement set
+  81% -> 86%).
+- Documentation, website, demo and stories folders are not searched (polished ships highlight.js in docs/), unless the
+  entry points load them.
+- Registry URLs encode the whole package name.
+
 ## 0.1.0 (2026-12-30)
 
 First release.
