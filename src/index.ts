@@ -14,6 +14,7 @@ import { type UpstreamLock } from './upstream.js'
 import { untar } from './fingerprint.js'
 import { findRemedy, type Remedy } from './remedy.js'
 
+import { detectInlined, type PackageManifest } from './detect.js'
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
 export { packageFiles, packageRoots, scanNodeModules, type InstalledPackage, type ScanLimits } from './scan.js'
@@ -154,6 +155,9 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
  */
 async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: InstalledPackage) => Promise<UpstreamLock | null>, fetcher: Fetcher, bytes: BytesFetcher, notes: string[], errors: string[]): Promise<void> {
   const prints = new Map<string, Set<number> | null>()
+  // Candidates that are bundles themselves (pnpm, prettier...) share the libraries they inline with the host and match
+  // through those: they are not fingerprinted.
+  const isBundle = new Map<string, boolean>()
   const printsOf = async (name: string, version: string): Promise<Set<number> | null> => {
     const key = `${name}@${version}`
     if (!prints.has(key)) {
@@ -164,16 +168,25 @@ async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: Instal
         const tgz = typeof tarball === 'string' && tarball.startsWith('https://registry.npmjs.org/') ? await bytes(tarball) : null
         if (tgz !== null) {
           out = new Set()
+          const texts = new Map<string, string>()
           for (const [f, d] of untar(tgz, 16 * 1024 * 1024)) {
-            if (!/\.(c|m)?js$/.test(f) || /\.min\.js$/.test(f) || /(^|\/)(test|tests|__tests__)\//.test(f)) continue
-            for (const h of fingerprints(new TextDecoder().decode(d))) out.add(h)
+            const rel = f.replace(/^[^/]+\//, '')
+            if (!/\.(c|m)?js(\.map)?$|(^|\/)package\.json$/.test(rel)) continue
+            const text = new TextDecoder().decode(d)
+            texts.set(rel, text)
+            if (!/\.(c|m)?js$/.test(rel) || /\.min\.js$/.test(rel) || /(^|\/)(test|tests|__tests__)\//.test(rel)) continue
+            for (const h of fingerprints(text)) out.add(h)
           }
+          let manifest: PackageManifest = { name }
+          try { manifest = JSON.parse(texts.get('package.json') ?? '{}') as PackageManifest } catch {}
+          isBundle.set(key, detectInlined(manifest, texts).length >= 10)
         } else notes.push(`${key}: tarball not read`)
       } catch (e) { notes.push(`${key}: ${e instanceof Error ? e.message : String(e)}`) }
       prints.set(key, out)
     }
     return prints.get(key) ?? null
   }
+  const MAX_CANDIDATES = 150
   for (const p of packages) {
     if (p.jsBytes < 100 * 1024) continue
     const lock = await lockOf(p)
@@ -185,11 +198,17 @@ async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: Instal
     const vulnerable = new Map<string, string[]>()
     for (const { name, version } of pairs) if ((advisories.get(`${name}@${version}`) ?? []).length > 0) vulnerable.set(name, [...(vulnerable.get(name) ?? []), version])
     if (vulnerable.size === 0) continue
+    if (vulnerable.size > MAX_CANDIDATES) notes.push(`${p.name}@${p.version}: ${vulnerable.size} packages with advisories in its lockfile; only ${MAX_CANDIDATES} are looked for by fingerprints`)
+    const names = [...vulnerable.keys()].sort().slice(0, MAX_CANDIDATES)
+    // Tarballs of every version of every candidate, eight at a time.
+    const wanted = names.flatMap((name) => [...(lock.versions.get(name) ?? [])].map((v): [string, string] => [name, v]))
+    for (let k = 0; k < wanted.length; k += 8) await Promise.all(wanted.slice(k, k + 8).map(async ([n, v]) => await printsOf(n, v)))
     const bundle = new Set<number>()
     for (const [f, t] of packageFiles(p.path)) if (/\.(c|m)?js$/.test(f)) for (const h of fingerprints(t)) bundle.add(h)
-    for (const name of vulnerable.keys()) {
+    for (const name of names) {
       // All the lockfile's versions of the package compete (a fixed one may be the inlined one).
       const all = [...(lock.versions.get(name) ?? [])].sort()
+      if (all.some((v) => isBundle.get(`${name}@${v}`) === true)) { notes.push(`${p.name}@${p.version}: ${name} is itself a bundle of other packages; not looked for by fingerprints`); continue }
       const scored: Array<{ version: string, share: number, matched: number, total: number }> = []
       for (const v of all) {
         const pp = await printsOf(name, v)

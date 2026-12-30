@@ -128,8 +128,10 @@ of every vulnerable candidate (cached): the first run on a project with
 - Without `--deep`, inlined packages in bundles that name nothing are not
   found. With it, only packages with advisories are looked for, packages
   with fewer than 20 fingerprints cannot be decided, and a candidate that is
-  itself a bundle of common libraries can match through those (seen: `pnpm`
-  in `next`). Planned: an index of popular bundling packages that says which
+  itself a bundle (it inlines 10 or more packages, like `pnpm`) is not
+  looked for, since it would match through the libraries it shares with the
+  host (noted in the JSON output's `notes`). At most 150 packages with
+  advisories are looked for per bundling package. Planned: an index of popular bundling packages that says which
   of their releases inline a fixed version.
 - Most bundler comments name a package without its version. With the
   upstream lockfiles, 124 of 742 inlined packages in the example project are
