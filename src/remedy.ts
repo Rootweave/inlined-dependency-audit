@@ -3,6 +3,7 @@
 // binary search over the releases after v, assuming that once B ships a fixed copy its later releases do too; the
 // release found is checked itself, so the answer is right for it even if that assumption fails in between.
 import { detectInlined, isName, isVersion, type PackageManifest } from './detect.js'
+import { reachableFiles } from './reach.js'
 import { type BytesFetcher, untar } from './fingerprint.js'
 import { osvAdvisories, type Fetcher } from './osv.js'
 import { upstreamLock } from './upstream.js'
@@ -55,7 +56,7 @@ export async function inlinedVersions (name: string, version: string, inlined: s
     const rel = f.replace(/^[^/]+\//, '')
     if (/\.(c|m)?js(\.map)?$|(^|\/)package\.json$/.test(rel)) files.set(rel, new TextDecoder().decode(d))
   }
-  const all = detectInlined(manifest, files)
+  const all = detectInlined(manifest, files, reachableFiles(manifest, files))
   const found = all.filter((i) => i.name === inlined)
   // Not named: no longer inlined only if the release's files still name what they inline (a release that moved to
   // minified output names nothing, which says nothing).

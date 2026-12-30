@@ -57,8 +57,9 @@ export async function lockAtRefs (label: string, repositoryField: unknown, refs:
   if (repository === null) { notes.push(`${label}: no GitHub repository in its metadata`); return null }
   const dirField = typeof repositoryField === 'object' && repositoryField !== null ? (repositoryField as { directory?: unknown }).directory : undefined
   const dir = typeof dirField === 'string' && /^[\w./@+-]{1,300}$/.test(dirField) && !dirField.split('/').includes('..') ? dirField.replace(/^\.?\/+/, '').replace(/\/+$/, '') : ''
-  for (const [ref, refKind] of refs) {
-    if (!/^[\w.@/+-]{1,200}$/.test(ref) || ref.split('/').includes('..')) continue
+  // Refs as tag or branch names: no empty, "." or ".." segments.
+  const valid = refs.filter(([ref]) => /^[\w.@/+-]{1,200}$/.test(ref) && ref.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..'))
+  for (const [ref, refKind] of valid) {
     for (const base of [...new Set([dir === '' ? '' : `${dir}/`, ''])]) {
       for (const lf of LOCKFILES) {
         const file = `${base}${lf}`
@@ -72,6 +73,6 @@ export async function lockAtRefs (label: string, repositoryField: unknown, refs:
       }
     }
   }
-  notes.push(`${label}: no lockfile in ${repository} at ${refs.map(([r]) => r).join(', ')}`)
+  notes.push(`${label}: no lockfile in ${repository} at ${valid.map(([r]) => r).join(', ') || 'any valid ref'}`)
   return null
 }

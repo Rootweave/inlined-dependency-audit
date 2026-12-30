@@ -36,3 +36,8 @@ test('reachableFiles: subpath patterns and the package own name', () => {
   const r = reachableFiles({ name: 'host', main: 'dist/main.js', exports: { './internal/*': './dist/internal/*.js' } }, files)
   assert.deepEqual([...r].sort(), ['dist/compiled/og/index.js', 'dist/internal/a.js', 'dist/main.js'])
 })
+
+test('documentation folders are skipped only at the package root (dist/doc/ is runtime code in yaml@2)', () => {
+  const files = new Map([['dist/doc/parser.js', '// node_modules/ws/index.js\nvar a\n'], ['docs/a.js', '// node_modules/qs/index.js\nvar b\n']])
+  assert.deepEqual(detectInlined({ name: 'h' }, files).map((i) => i.name), ['ws'])
+})

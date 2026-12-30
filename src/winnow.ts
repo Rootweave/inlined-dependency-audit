@@ -8,67 +8,95 @@
 const K = 6
 const WINDOW = 4
 
-type Token = { t: 'str' | 'id' | 'num' | 'p', v: string }
+type Kind = 'str' | 'id' | 'num' | 'p' | 're' | 'tmpl'
 
-// Words after which a "/" starts a regular expression, not a division.
+// Words after which a "/" starts a regular expression, not a division (not when they follow "." or "?.": a.return / 2).
 const REGEX_AFTER = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'instanceof', 'yield', 'await'])
+// Statements whose (...) is followed by a statement, where a "/" starts a regular expression: if (x) /re/.test(y).
+const CONTROL = new Set(['if', 'for', 'while', 'with'])
+const NUMBER = /0[xX][\da-fA-F_]+n?|0[bB][01_]+n?|0[oO][0-7_]+n?|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?n?/y
 
 /**
- * JavaScript tokens, for anchors: strings, template literals (their `${...}` expressions are scanned as code; the text
- * of a template is a string only if it has no expressions), regular expression literals (skipped: a "/" starts one
- * after an operator, an opening bracket, a keyword or at the start), comments (skipped), identifiers, numbers and
- * punctuation. A scanner rather than one regular expression: a quote inside a regex literal or a backtick inside a
- * template expression must not shift what follows (a 5 MB bundle lost all its anchors that way).
+ * JavaScript tokens, passed to `emit` as they are scanned (nothing kept): strings, template literals (their `${...}`
+ * expressions are scanned as code; the text of a template is a string only if it has no expressions), regular
+ * expression literals (skipped; a "/" starts one after an operator, an opening bracket, a keyword, the ")" of if / for /
+ * while, or at the start), comments (skipped), identifiers, numbers and punctuation. A scanner rather than one regular
+ * expression: a quote inside a regex literal or a backtick inside a template expression must not shift what follows.
  */
-function tokenize (code: string): Token[] {
-  const out: Token[] = []
+function scan (code: string, emit: (kind: Kind, value: string) => void): void {
   const n = code.length
   let i = 0
-  // Stack of template literals whose ${ expression is being scanned (the brace depth inside each).
+  // The last significant token (for regex-or-division), and the one before it (a keyword after "." is a property).
+  let lastKind = '' as Kind | ''
+  let lastValue = ''
+  let beforeLast = ''
+  // For each open "(": was it the condition of if / for / while / with?
+  const parens: boolean[] = []
+  let closedControl = false
+  // Template literals whose ${ expression is being scanned: the brace depth inside each.
   const templates: number[] = []
-  const isIdStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 36 || c === 95 || c > 127
+  const push = (kind: Kind, value: string): void => {
+    closedControl = false
+    beforeLast = lastValue
+    lastKind = kind
+    lastValue = value
+    emit(kind, value)
+  }
+  const isIdStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 36 || c === 95 || (c > 127 && c !== 0xa0 && c !== 0xfeff && c !== 0x2028 && c !== 0x2029 && c !== 0x1680 && !(c >= 0x2000 && c <= 0x200a) && c !== 0x202f && c !== 0x205f && c !== 0x3000)
   const isId = (c: number): boolean => isIdStart(c) || (c >= 48 && c <= 57)
+  const isSpace = (c: number): boolean => c <= 32 || c === 0xa0 || c === 0xfeff || c === 0x2028 || c === 0x2029 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x202f || c === 0x205f || c === 0x3000
   const regexAllowed = (): boolean => {
-    const last = out[out.length - 1]
-    if (last === undefined) return true
-    if (last.t === 'p') return last.v !== ')' && last.v !== ']'
-    if (last.t === 'id') return REGEX_AFTER.has(last.v)
+    if (lastKind === '') return true
+    if (closedControl) return true
+    if (lastKind === 'p') return lastValue !== ')' && lastValue !== ']' && lastValue !== '}' && lastValue !== '++' && lastValue !== '--'
+    if (lastKind === 'id') return REGEX_AFTER.has(lastValue) && beforeLast !== '.' && beforeLast !== '?.'
+    if (lastKind === 'tmpl') return lastValue === '${'
     return false
   }
-  // Scans template text from i (after ` or after the } closing an expression); pushes the text when the template has no
-  // expressions; returns true if it stopped at ${ (expression follows).
-  const templateText = (start: number, whole: boolean): boolean => {
+  // A quoted string's text from i (after the quote): slices when there are no escapes.
+  const quoted = (q: string): string => {
+    let j = i
     let text = ''
+    let from = i
+    while (j < n) {
+      const c = code[j]
+      if (c === q) break
+      if (c === '\n' || c === '\r') break
+      if (c === '\\') {
+        text += code.slice(from, j)
+        const d = code[j + 1]
+        // A line continuation (also with CRLF) adds nothing.
+        if (d === '\r' && code[j + 2] === '\n') j += 3
+        else { if (d !== '\n' && d !== undefined) text += d; j += 2 }
+        from = j
+        continue
+      }
+      j++
+    }
+    text += code.slice(from, j)
+    i = j + 1
+    return text
+  }
+  // Template text from i: pushes it when the template is whole (no expressions); stops after "`" or at "${".
+  const templateText = (whole: boolean): void => {
+    let text = ''
+    let from = i
     while (i < n) {
-      const c = code[i] as string
-      if (c === '\\') { text += code[i + 1] ?? ''; i += 2; continue }
-      if (c === '`') { i++; if (whole) out.push({ t: 'str', v: text }); return false }
-      if (c === '$' && code[i + 1] === '{') { i += 2; templates.push(0); return true }
-      text += c
+      const c = code[i]
+      if (c === '\\') { text += code.slice(from, i) + (code[i + 1] ?? ''); i += 2; from = i; continue }
+      if (c === '`') { text += code.slice(from, i); i++; if (whole) push('str', text); else push('tmpl', '`'); return }
+      if (c === '$' && code[i + 1] === '{') { i += 2; templates.push(0); push('tmpl', '${'); return }
       i++
     }
-    void start
-    return false
   }
   while (i < n) {
     const ch = code.charCodeAt(i)
     const c = code[i] as string
-    if (ch <= 32) { i++; continue }
+    if (isSpace(ch)) { i++; continue }
     if (c === '/' && code[i + 1] === '/') { while (i < n && code[i] !== '\n') i++; continue }
     if (c === '/' && code[i + 1] === '*') { const e = code.indexOf('*/', i + 2); i = e < 0 ? n : e + 2; continue }
-    if (c === '"' || c === "'") {
-      let j = i + 1
-      let text = ''
-      while (j < n && code[j] !== c && code[j] !== '\n') {
-        if (code[j] === '\\') { text += code[j + 1] ?? ''; j += 2; continue }
-        text += code[j]
-        j++
-      }
-      out.push({ t: 'str', v: text })
-      i = j + 1
-      continue
-    }
-    if (c === '`') { i++; templateText(i, true); continue }
+    if (c === '"' || c === "'") { i++; push('str', quoted(c)); continue }
+    if (c === '`') { i++; templateText(true); continue }
     if (c === '/' && regexAllowed()) {
       // A regular expression literal: to the closing / outside a character class, then its flags.
       let j = i + 1
@@ -83,21 +111,22 @@ function tokenize (code: string): Token[] {
       }
       j++
       while (j < n && isId(code.charCodeAt(j))) j++
-      out.push({ t: 'p', v: 're' })
+      push('re', '')
       i = j
       continue
     }
     if (isIdStart(ch)) {
       let j = i + 1
       while (j < n && isId(code.charCodeAt(j))) j++
-      out.push({ t: 'id', v: code.slice(i, j) })
+      push('id', code.slice(i, j))
       i = j
       continue
     }
-    if ((ch >= 48 && ch <= 57) || (c === '.' && /[0-9]/.test(code[i + 1] ?? ''))) {
-      const m = /^(?:0x[\da-f]+|\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)n?/i.exec(code.slice(i, i + 64))
-      const tok = m?.[0] ?? c
-      out.push({ t: 'num', v: tok })
+    if ((ch >= 48 && ch <= 57) || (c === '.' && code.charCodeAt(i + 1) >= 48 && code.charCodeAt(i + 1) <= 57)) {
+      NUMBER.lastIndex = i
+      const m = NUMBER.exec(code)
+      const tok = m !== null && m.index === i ? m[0] : c
+      push('num', tok)
       i += tok.length
       continue
     }
@@ -105,15 +134,17 @@ function tokenize (code: string): Token[] {
       // Inside a template expression: braces nest; the } that closes the expression resumes the template text.
       if (c === '{') templates[templates.length - 1] = (templates[templates.length - 1] as number) + 1
       else if (c === '}') {
-        if (templates[templates.length - 1] === 0) { templates.pop(); i++; templateText(i, false); continue }
+        if (templates[templates.length - 1] === 0) { templates.pop(); i++; templateText(false); continue }
         templates[templates.length - 1] = (templates[templates.length - 1] as number) - 1
       }
     }
-    if (c === '?' && code[i + 1] === '.' && !/[0-9]/.test(code[i + 2] ?? '')) { out.push({ t: 'p', v: '?.' }); i += 2; continue }
-    out.push({ t: 'p', v: c })
+    if (c === '?' && code[i + 1] === '.' && !(code.charCodeAt(i + 2) >= 48 && code.charCodeAt(i + 2) <= 57)) { push('p', '?.'); i += 2; continue }
+    if ((c === '+' || c === '-') && code[i + 1] === c) { push('p', c + c); i += 2; continue }
+    if (c === '(') { parens.push((lastKind as Kind | '') === 'id' && CONTROL.has(lastValue) && beforeLast !== '.' && beforeLast !== '?.'); push('p', c); i++; continue }
+    if (c === ')') { const control = parens.pop() === true; push('p', c); closedControl = control; i++; continue }
+    push('p', c)
     i++
   }
-  return out
 }
 
 /** The anchors of JavaScript code: property names ("p:name"), strings ("s:text") and numbers ("n:value"). */
@@ -121,35 +152,35 @@ export function anchors (code: string): string[] {
   const out: string[] = []
   let prev = ''
   let pendingKey: string | null = null
-  for (const tok of tokenize(code)) {
-    if (tok.t === 'str') {
-      const s = tok.v
+  scan(code, (kind, v) => {
+    if (kind === 're' || kind === 'tmpl') { pendingKey = null; prev = v; return }
+    if (kind === 'str') {
       // A quoted key ({ "a": 1 }) is a property name too; minifiers drop the quotes when they can.
-      pendingKey = prev === '{' || prev === ',' ? s : null
-      if (s.length >= 2) out.push(`s:${s}`)
+      pendingKey = prev === '{' || prev === ',' ? v : null
+      if (v.length >= 2) out.push(`s:${v}`)
       prev = 'str'
-      continue
+      return
     }
-    if (tok.t === 'id') {
-      if (prev === '.' || prev === '?.') out.push(`p:${tok.v}`)
-      else pendingKey = prev === '{' || prev === ',' ? tok.v : null
+    if (kind === 'id') {
+      if (prev === '.' || prev === '?.') out.push(`p:${v}`)
+      else pendingKey = prev === '{' || prev === ',' ? v : null
       prev = 'id'
-      continue
+      return
     }
-    if (tok.t === 'num') {
-      const v = Number(tok.v.replace(/_/g, '').replace(/n$/, ''))
-      if (Number.isFinite(v) && !(v >= 0 && v <= 9 && Number.isInteger(v))) out.push(`n:${v}`)
+    if (kind === 'num') {
+      const num = Number(v.replace(/_/g, '').replace(/n$/, ''))
+      if (Number.isFinite(num) && !(num >= 0 && num <= 9 && Number.isInteger(num))) out.push(`n:${num}`)
       prev = 'num'
-      continue
+      return
     }
-    if (tok.v === ':' && pendingKey !== null) {
+    if (v === ':' && pendingKey !== null) {
       // { key: value } (not a ternary's ":"; shorthand { key } is not seen, which minifiers keep rare).
       if (out[out.length - 1] === `s:${pendingKey}`) out.pop()
       out.push(`p:${pendingKey}`)
     }
     pendingKey = null
-    prev = tok.v
-  }
+    prev = v
+  })
   return out
 }
 

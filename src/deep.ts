@@ -1,5 +1,6 @@
 // Code fingerprints of npm packages (from their tarballs), shared by --deep and by remedies of --deep findings.
 import { detectInlined, isName, isVersion, type PackageManifest } from './detect.js'
+import { reachableFiles } from './reach.js'
 import { type BytesFetcher, untar } from './fingerprint.js'
 import type { Fetcher } from './osv.js'
 import { containment, fingerprints } from './winnow.js'
@@ -40,7 +41,7 @@ export function packagePrints (fetcher: Fetcher, bytes: BytesFetcher, notes: str
       }
       let manifest: PackageManifest = { name }
       try { const m = JSON.parse(texts.get('package.json') ?? '{}') as unknown; if (typeof m === 'object' && m !== null) manifest = m as PackageManifest } catch {}
-      return { prints, isBundle: detectInlined(manifest, texts).length >= 10 }
+      return { prints, isBundle: detectInlined(manifest, texts, reachableFiles(manifest, texts)).length >= 10 }
     } catch (e) { (errors ?? notes).push(`${key}: ${e instanceof Error ? e.message : String(e)}`); return null }
   }
   return async (name, version) => {

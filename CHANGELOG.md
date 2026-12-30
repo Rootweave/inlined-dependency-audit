@@ -4,9 +4,10 @@
 
 - `--deep` fingerprints: a JavaScript scanner replaces the single regular expression that lost its place on regex
   literals and backticks inside template expressions (a 5 MB bundle lost all its anchors; recall on the measurement set
-  81% -> 86%).
-- Documentation, website, demo and stories folders are not searched (polished ships highlight.js in docs/), unless the
-  entry points load them.
+  81% -> 86%); regex-or-division by context (`a++ / 2`, `if (x) /re/`, `${/re/}`, keywords as property names),
+  line continuations with CRLF, Unicode spaces, binary/octal numbers; anchors computed while scanning (memory).
+- Documentation, website, demo and stories folders at the package root are not searched (polished ships highlight.js
+  in docs/), unless the entry points load them; the remedy and --deep paths use the entry points too.
 - Registry URLs encode the whole package name.
 - `lockAtRefs`: a repository's lockfile at given refs, for packages without an npm gitHead (editor extensions).
 
