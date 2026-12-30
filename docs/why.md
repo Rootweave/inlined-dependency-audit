@@ -122,3 +122,12 @@ storybook 11.1.2 (react-router 6.15.0, @remix-run/router 1.8.0, launch-editor 2.
 brace-expansion 2.0.1, minimatch 9.0.5, es-toolkit 1.52.0), @storybook/addon-docs, @storybook/react, next 16.5.3
 (undici 6.21.0, satori 0.29.0), playwright 1.66.1 (minimatch 11.0.10, semver 6.3.1), prettier 3.10.3 (minimatch
 11.0.6), vite 8.4.6 (postcss-selector-parser 7.1.6), rollup-plugin-typescript2 0.37.0 (lodash 4.17.21).
+
+## Cross-check of the default mode (2026-12-30, scripts/cross-check.mjs)
+
+In the example project, the inlined packages that the default mode finds with a version (exact sources, upstream
+lockfile, module comparison; vendored manifests excluded): of 449 with at least 20 code fingerprints, 369 (82%) are
+also found by the independent fingerprint method at that version; 285 have too few fingerprints to check. The 80
+not confirmed are mostly large packages that bundlers tree-shake (hono, @modelcontextprotocol/sdk, es-toolkit,
+caniuse-lite) - the same 81% recall that the fingerprint method has against exact sources - not evidence of wrong
+names.

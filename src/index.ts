@@ -172,6 +172,20 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
       }
     }
   }
+  // Copies that turned out to be the same version: one entry (loaded if either is).
+  for (const p of packages) {
+    const byKey = new Map<string, InlinedPackage>()
+    p.inlined = p.inlined.filter((i) => {
+      if (i.version === null) return true
+      const key = `${i.name}@${i.version}`
+      const first = byKey.get(key)
+      if (first === undefined) { byKey.set(key, i); return true }
+      for (const e of i.evidence) if (!first.evidence.some((x) => x.kind === e.kind && x.file === e.file) && first.evidence.length < 40) first.evidence.push(e)
+      if (i.inEntryFiles !== false) first.inEntryFiles = i.inEntryFiles ?? true
+      delete first.copy
+      return false
+    })
+  }
   if (options.deep === true && options.upstream !== false) await fingerprintStep(packages, lockOf, fetcher, bytes, notes, errors, options.limits?.maxFile)
   const pairs = packages.flatMap((p) => p.inlined.flatMap((i) => (i.version !== null ? [i.version] : i.candidates ?? []).map((version) => ({ name: i.name, version }))))
   const advisories = await osvAdvisories(pairs, fetcher, errors)
