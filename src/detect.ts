@@ -26,11 +26,17 @@ export interface InlinedPackage {
   candidates?: string[]
   /**
    * Where the bundle holds the package's modules (esbuild/Bun comments): the bundle file, the module's path inside
-   * the package, and the module's code as character offsets in the bundle file (up to the next comment). At most 8.
+   * the package, and the module's code as character offsets in the bundle file (up to the next comment). At most 8
+   * per bundle file, 64 in all.
    */
   modules?: Array<{ file: string, path: string, start: number, end: number }>
   /** How `version` was chosen among `candidates`, if it was (see versions.ts). */
   versionBy?: string
+  /**
+   * For a package named without a version: where its copy sits in the bundler's input (the node_modules path before
+   * it, e.g. "node_modules/send/node_modules/"), so that two copies of one package are told apart.
+   */
+  copy?: string
 }
 
 export interface PackageManifest {
@@ -43,15 +49,16 @@ export interface PackageManifest {
 
 const NAME = String.raw`(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*`
 const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?`
-const isName = (s: string): boolean => new RegExp(`^${NAME}$`).test(s) && s.length <= 214
-const isVersion = (s: string): boolean => new RegExp(`^${VERSION}$`).test(s)
+export const isName = (s: string): boolean => s.length <= 214 && new RegExp(`^${NAME}$`).test(s)
+export const isVersion = (s: string): boolean => s.length <= 256 && new RegExp(`^${VERSION}$`).test(s)
 
 /**
  * The package (and version, if the path carries one) that a path inside node_modules belongs to: the last
  * node_modules segment wins (nested installs), with the version from a pnpm (.pnpm/<name>@<version>) or Yarn
- * (.yarn/cache/<name>-npm-<version>-<hash>.zip) directory before it. Null if the path is not in node_modules.
+ * (.yarn/cache/<name>-npm-<version>-<checksum>-<hash>.zip) directory before it. `file` is the path inside the
+ * package, `copy` the node_modules path before it (from the first "node_modules/" on). Null if not in node_modules.
  */
-export function packageOfPath (path: string): { name: string, version: string | null, file: string } | null {
+export function packageOfPath (path: string): { name: string, version: string | null, file: string, copy: string } | null {
   const p = path.replace(/\\/g, '/')
   const i = p.lastIndexOf('node_modules/')
   if (i < 0) return null
@@ -62,14 +69,20 @@ export function packageOfPath (path: string): { name: string, version: string | 
   if (!isName(name) || rest.length < (first.startsWith('@') ? 3 : 2)) return null
   const file = rest.slice(first.startsWith('@') ? 2 : 1).join('/')
   const before = p.slice(0, i)
+  const firstNm = p.indexOf('node_modules/')
+  const copy = firstNm < i ? p.slice(firstNm, i) : ''
   let version: string | null = null
   // pnpm: .pnpm/@scope+name@1.2.3_peer@4.5.6/node_modules/@scope/name/ (also "(peer@4.5.6)" suffixes).
   const pnpm = new RegExp(String.raw`\.pnpm/([^/]+?)@(${VERSION})(?:[_(][^/]*)?/$`).exec(before)
   if (pnpm !== null && (pnpm[1] as string).replace('+', '/') === name) version = pnpm[2] as string
-  // Yarn Berry cache: .yarn/cache/@scope-name-npm-1.2.3-0123456789.zip/node_modules/@scope/name/
-  const yarn = new RegExp(String.raw`\.yarn/(?:berry/)?cache/([^/]+)-npm-(${VERSION})-[0-9a-f]+(?:-[0-9a-f]+)?\.zip/$`).exec(before)
-  if (yarn !== null && (yarn[1] as string) === name.replace('/', '-')) version = yarn[2] as string
-  return { name, version, file }
+  // Bun's isolated store: .bun/<name>@<version>/node_modules/<name>/ (scopes as with pnpm).
+  const bun = new RegExp(String.raw`\.bun/([^/]+?)@(${VERSION})/$`).exec(before)
+  if (bun !== null && (bun[1] as string).replace('+', '/') === name) version = bun[2] as string
+  // Yarn Berry cache: .yarn/cache/@scope-name-npm-1.2.3-<10 hex checksum>-<hash>.zip/node_modules/@scope/name/ (the
+  // version's pre-release part is taken lazily, so that the checksum is not read as one).
+  const yarn = /\.yarn\/(?:berry\/)?cache\/([^/]+)-npm-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+?)??)-[0-9a-f]{10}(?:-[0-9a-f]+)?\.zip\/$/.exec(before)
+  if (yarn !== null && (yarn[1] as string) === name.replace('/', '-') && isVersion(yarn[2] as string)) version = yarn[2] as string
+  return { name, version, file, copy: version === null ? copy : '' }
 }
 
 /** Sourcemap `sources` (and the files named in an inline data: URL map) of a JavaScript or .map file. */
@@ -78,33 +91,57 @@ function sourcemapSources (file: string, text: string): string[] {
     try {
       const m = JSON.parse(json) as { sources?: unknown, sourceRoot?: unknown, sections?: unknown }
       const root = typeof m.sourceRoot === 'string' ? m.sourceRoot : ''
-      const own = Array.isArray(m.sources) ? m.sources.filter((s): s is string => typeof s === 'string').map((s) => root + s) : []
+      const own = Array.isArray(m.sources) ? m.sources.filter((s): s is string => typeof s === 'string').slice(0, 100000).map((s) => root + s) : []
       // Index maps: { sections: [{ map: {...} }] }.
-      const nested = Array.isArray(m.sections) ? m.sections.flatMap((s: { map?: unknown }) => (s?.map !== undefined ? parse(JSON.stringify(s.map)) : [])) : []
+      const nested = Array.isArray(m.sections) ? m.sections.slice(0, 1000).flatMap((s: { map?: unknown }) => (s?.map !== undefined ? parse(JSON.stringify(s.map)) : [])) : []
       return [...own, ...nested]
     } catch { return [] }
   }
   if (file.endsWith('.map')) return parse(text)
-  const inline = /\/\/[#@] sourceMappingURL=data:application\/json(?:;charset=[\w-]+)?;base64,([A-Za-z0-9+/=]+)\s*$/.exec(text.slice(-8 * 1024 * 1024))
+  const tail = text.slice(-8 * 1024 * 1024)
+  const at = tail.lastIndexOf('sourceMappingURL=data:application/json')
+  if (at < 0) return []
+  const inline = /^sourceMappingURL=data:application\/json(?:;charset=[\w-]+)?;base64,([A-Za-z0-9+/=]+)\s*$/.exec(tail.slice(at))
   return inline === null ? [] : parse(Buffer.from(inline[1] as string, 'base64').toString('utf8'))
 }
+
+// Display names in license banners -> npm names.
+const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js' }
+
+// Lines longer than this are not searched for comments and module ids (bundlers write those on short lines; a
+// minified line of megabytes would only cost time).
+const MAX_LINE = 4096
 
 /** The inlined packages in a package's files (path relative to the package root -> text). */
 export function detectInlined (manifest: PackageManifest, files: Map<string, string>): InlinedPackage[] {
   const self = typeof manifest.name === 'string' ? manifest.name : ''
+  const selfVersion = typeof manifest.version === 'string' ? manifest.version : ''
   const declared = new Set<string>()
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'] as const) {
     const deps = manifest[field]
     if (typeof deps === 'object' && deps !== null) for (const n of Object.keys(deps)) declared.add(n)
   }
   const found = new Map<string, InlinedPackage>()
-  const add = (name: string, version: string | null, kind: EvidenceKind, file: string): InlinedPackage | null => {
+  // For versioned entries: the copies (node_modules paths) seen with a version, to merge unversioned mentions of the
+  // same copy into them.
+  const copiesOf = new Map<InlinedPackage, Set<string>>()
+  const add = (name: string, version: string | null, kind: EvidenceKind, file: string, copy = '', rawCopy = ''): InlinedPackage | null => {
     if (name === self || declared.has(name) || !isName(name)) return null
-    const key = `${name}@${version ?? ''}`
+    const key = version !== null ? `${name}@${version}` : `${name}#${copy}`
     let entry = found.get(key)
-    if (entry === undefined) { entry = { name, version, evidence: [] }; found.set(key, entry) }
+    if (entry === undefined) { entry = { name, version, evidence: [], ...(version === null && copy !== '' ? { copy } : {}) }; found.set(key, entry) }
+    if (version !== null) { const set = copiesOf.get(entry) ?? new Set<string>(); set.add(rawCopy); copiesOf.set(entry, set) }
     if (!entry.evidence.some((e) => e.kind === kind && e.file === file) && entry.evidence.length < 20) entry.evidence.push({ kind, file })
     return entry
+  }
+  const addPath = (path: string, kind: EvidenceKind, file: string): { entry: InlinedPackage | null, pkg: ReturnType<typeof packageOfPath> } => {
+    const pkg = packageOfPath(path)
+    if (pkg === null) return { entry: null, pkg }
+    // The copy as the path names it, also for versioned paths (for merging).
+    const p = path.replace(/\\/g, '/')
+    const rawCopy = p.slice(Math.max(0, p.indexOf('node_modules/')), p.lastIndexOf('node_modules/'))
+    const k: EvidenceKind = pkg.version !== null && kind !== 'sourcemap' ? 'versioned-path' : kind
+    return { entry: add(pkg.name, pkg.version, k, file, pkg.copy, rawCopy), pkg }
   }
   for (const [file, text] of files) {
     if (/(^|\/)package\.json$/.test(file) && file !== 'package.json') {
@@ -116,45 +153,58 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
       continue
     }
     if (!/\.(c|m)?js(\.map)?$/.test(file)) continue
-    for (const src of sourcemapSources(file, text)) {
-      const pkg = packageOfPath(src)
-      if (pkg !== null) add(pkg.name, pkg.version, 'sourcemap', file)
-    }
+    for (const src of sourcemapSources(file, text)) addPath(src, 'sourcemap', file)
     if (file.endsWith('.map')) continue
-    // esbuild/Bun: "// node_modules/x/index.js" on its own line (also "../../node_modules/.pnpm/.../x/...").
-    const comments = [...text.matchAll(/^\/\/ ((?:\.\.\/)*(?:[\w.@+-]+\/)*(?:node_modules\/\S+|src\/\S+|\S+\.(?:c|m)?[jt]sx?))$/gm)]
-    comments.forEach((m, k) => {
-      const pkg = packageOfPath(m[1] as string)
-      if (pkg === null) return
-      const entry = add(pkg.name, pkg.version, pkg.version === null ? 'bundler-comment' : 'versioned-path', file)
-      // The module's code: from the end of its comment line to the next comment (any module's, also the bundling
-      // package's own), at most 256 kB.
-      const start = (m.index as number) + m[0].length + 1
-      const next = comments[k + 1]
-      const end = Math.min(next === undefined ? text.length : next.index as number, start + 256 * 1024)
-      if (entry !== null && end > start && (entry.modules ??= []).length < 8) entry.modules.push({ file, path: pkg.file, start, end })
-    })
-    // webpack module ids: "./node_modules/x/lib/index.js" as an object key or in a "!*** ... ***!" banner.
-    for (const m of text.matchAll(/(?:^|[\s"'!*])\.\/((?:[\w.@+-]+\/)*node_modules\/[^\s"'*]+\.(?:c|m)?js)(?=[\s"'*])/gm)) {
-      const pkg = packageOfPath(m[1] as string)
-      if (pkg !== null) add(pkg.name, pkg.version, pkg.version === null ? 'bundler-comment' : 'versioned-path', file)
+    // Line by line: esbuild/Bun "// <path>" and Rolldown "//#region <path>" comments (module boundaries; "//#endregion"
+    // ends one), and webpack module ids "./node_modules/x/lib/index.js".
+    let offset = 0
+    let open: { entry: InlinedPackage, path: string, start: number } | null = null
+    const close = (end: number): void => {
+      // At most 8 modules per bundle file and 64 in all (enough to compare, per file, with each candidate version).
+      const mods = open !== null ? (open.entry.modules ??= []) : []
+      if (open !== null && end > open.start && mods.length < 64 && mods.filter((m) => m.file === file).length < 8) mods.push({ file, path: open.path, start: open.start, end: Math.min(end, open.start + 256 * 1024) })
+      open = null
     }
-    // License banners kept by bundlers: "/*! name v1.2.3" or "@license name v1.2.3" (display names: lowercased,
-    // kept only if they are valid package names).
-    for (const m of text.matchAll(new RegExp(String.raw`(?:\/\*!|@license)\s*\*?\s*([A-Za-z0-9@][\w.@/-]{0,80}?)\s+v?(${VERSION})\b`, 'g'))) {
-      const name = (m[1] as string).toLowerCase()
-      if (isName(name)) add(name, m[2] as string, 'license-banner', file)
-    }
-  }
-  // A package named both with and without a version: the versioned entries suffice.
-  for (const [key, entry] of found) {
-    if (entry.version === null && [...found.values()].some((e) => e.name === entry.name && e.version !== null)) {
-      for (const e of found.values()) {
-        if (e.name !== entry.name || e.version === null) continue
-        for (const ev of entry.evidence) if (!e.evidence.some((x) => x.kind === ev.kind && x.file === ev.file) && e.evidence.length < 20) e.evidence.push(ev)
+    for (const line of text.split('\n')) {
+      const lineStart = offset
+      offset += line.length + 1
+      if (line.length > MAX_LINE || !line.startsWith('//') && !line.includes('./node_modules/')) continue
+      const l = line.replace(/\r$/, '')
+      if (l === '//#endregion') { close(lineStart); continue }
+      const c = /^\/\/(?: |#region )(\S{1,2048})$/.exec(l)
+      if (c !== null) {
+        const path = c[1] as string
+        // Any module path ends the previous module (also the bundling package's own modules).
+        if (!/node_modules\/|\.(?:c|m)?[jt]sx?$/.test(path)) continue
+        close(lineStart)
+        const { entry, pkg } = addPath(path, 'bundler-comment', file)
+        if (entry !== null && pkg !== null) open = { entry, path: pkg.file, start: offset }
+        continue
       }
-      found.delete(key)
+      for (const m of l.matchAll(/(?:^|[\s"'!*])\.\/([\w.@+/-]{0,512}?node_modules\/[^\s"'*]{1,512}?\.(?:c|m)?js)(?=[\s"'*]|$)/g)) addPath(m[1] as string, 'bundler-comment', file)
+    }
+    close(text.length)
+    // License banners kept by bundlers: "/*! name v1.2.3" or "@license name v1.2.3". React's name its package on the
+    // next line ("@license React v16.13.1 * react-is.production.min.js"); display names map to npm names; a banner
+    // with the package's own version is the package itself under a display name.
+    for (const m of text.matchAll(new RegExp(String.raw`(?:\/\*!|@license)[ \t*]{0,20}([A-Za-z0-9@][\w.@/-]{0,80}?)[ \t]{1,5}v?(${VERSION})\b`, 'g'))) {
+      const version = m[2] as string
+      if (version === selfVersion) continue
+      let name = (m[1] as string).toLowerCase()
+      const nextLine = /^[^\n]{0,200}\n[ \t]*\*[ \t]*((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*?)\.(?:production|development|profiling)\b/.exec(text.slice((m.index as number) + m[0].length, (m.index as number) + m[0].length + 400))
+      if (nextLine !== null) name = nextLine[1] as string
+      name = DISPLAY_NAMES[name] ?? name
+      if (isName(name)) add(name, version, 'license-banner', file)
     }
   }
-  return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : (a.version ?? '') < (b.version ?? '') ? -1 : 1))
+  // A copy named without a version that is also named with one (same node_modules path): the versioned entry has it.
+  for (const [key, entry] of found) {
+    if (entry.version !== null) continue
+    const target = [...found.values()].find((e) => e.name === entry.name && e.version !== null && (copiesOf.get(e)?.has(entry.copy ?? '') ?? false))
+    if (target === undefined) continue
+    for (const ev of entry.evidence) if (!target.evidence.some((x) => x.kind === ev.kind && x.file === ev.file) && target.evidence.length < 20) target.evidence.push(ev)
+    for (const m of entry.modules ?? []) if ((target.modules ??= []).length < 64) target.modules.push(m)
+    found.delete(key)
+  }
+  return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : (a.version ?? '') < (b.version ?? '') ? -1 : (a.version ?? '') > (b.version ?? '') ? 1 : (a.copy ?? '') < (b.copy ?? '') ? -1 : 1))
 }

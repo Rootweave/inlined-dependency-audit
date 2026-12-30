@@ -7,6 +7,7 @@
 import type { BytesFetcher } from './fingerprint.js'
 import { untar } from './fingerprint.js'
 import type { Fetcher } from './osv.js'
+import { isName, isVersion } from './detect.js'
 
 /** Identifiers, numbers and string contents, the parts of code a bundler keeps (minus renamed locals). */
 export function tokens (code: string): Map<string, number> {
@@ -51,6 +52,7 @@ export async function chooseVersion (name: string, candidates: string[], modules
   const scores: Record<string, number | null> = {}
   const usable = modules.filter((m) => m.code.trim().length >= 40)
   if (usable.length === 0) return { version: null, remaining: candidates, scores }
+  if (!isName(name) || !candidates.every(isVersion)) return { version: null, remaining: candidates, scores }
   for (const v of candidates) {
     try {
       const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(v)}`)

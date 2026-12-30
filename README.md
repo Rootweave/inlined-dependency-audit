@@ -50,7 +50,9 @@ node dist/cli.js [DIR] [--json | --cyclonedx] [--all] [--no-upstream] [--deep] [
 ```
 
 DIR is a project with an installed `node_modules` (npm, Yarn's
-`node_modules` linker, pnpm, Bun). `--all` lists every inlined package, not
+`node_modules` linker, pnpm, Bun including its isolated store). Exit status
+2 also when a registry or GitHub answer other than "not found" could not be
+read. `--all` lists every inlined package, not
 only those with advisories. Exit status: 2 if an OSV answer could not be
 read (the result is incomplete), else 1 if an inlined package has
 advisories, else 0. Contacted: api.osv.dev, and for versions (unless
@@ -62,16 +64,23 @@ a commit and npm version metadata are cached (`~/.cache/inlined-dependency-audit
 From what the published files say exactly:
 
 - bundler path comments: esbuild and Bun write `// node_modules/<pkg>/<file>`
-  before each module of an unminified bundle; webpack keeps module ids such
-  as `./node_modules/<pkg>/index.js`;
+  before each module of an unminified bundle, Rolldown
+  `//#region node_modules/<pkg>/<file>`; webpack keeps module ids such as
+  `./node_modules/<pkg>/index.js`;
 - sourcemaps (`.map` files and inline `data:` URLs): their `sources`;
-- package paths with a version: pnpm's `node_modules/.pnpm/<pkg>@<version>/`
-  and Yarn's `.yarn/cache/<pkg>-npm-<version>-<hash>.zip/`;
-- license banners that bundlers keep (`/*! name v1.2.3`, `@license name v1.2.3`);
+- package paths with a version: pnpm's `node_modules/.pnpm/<pkg>@<version>/`,
+  Bun's `node_modules/.bun/<pkg>@<version>/` and Yarn's
+  `.yarn/cache/<pkg>-npm-<version>-<checksum>-<hash>.zip/`;
+- license banners that bundlers keep (`/*! name v1.2.3`, `@license name v1.2.3`;
+  React's banners name their package on the next line; a banner with the
+  package's own version is taken for the package itself);
 - `package.json` files of vendored copies (`next/dist/compiled/<pkg>/`).
 
 Packages the bundling package declares as dependencies are not reported:
-they are installed separately, where scanners see them.
+they are installed separately, where scanners see them. Copies of one
+package at different paths in the bundler's input
+(`node_modules/debug/` and `node_modules/send/node_modules/debug/`) are
+kept apart and versioned separately.
 
 When the files name a package without its version (most bundler comments
 and sourcemaps), the version comes from the bundling package's repository
@@ -80,8 +89,10 @@ lockfile at the commit it was published from (npm's `gitHead`, else the tag
 `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`, next to
 the package (`repository.directory`) or at the repository root. If the
 lockfile pins several versions of the package, all of them are reported as
-candidates, each with its own advisories, unless the bundle's own modules
-decide: esbuild and Bun name each module's path inside the package, so each
+candidates, each with its own advisories, unless the lockfile is npm's and
+has the copy's install path (`node_modules/send/node_modules/debug`), or the
+bundle's own modules decide (per bundle file first, since two files can hold
+different copies): esbuild and Bun name each module's path inside the package, so each
 candidate version's file at that path is compared with the bundled code; a
 version without the file is out, and the closest one is chosen if it is
 closer than every other by at least 0.02 (token difference). Measured on

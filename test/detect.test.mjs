@@ -8,16 +8,16 @@ import { auditNodeModules, detectInlined, packageOfPath, scanNodeModules } from 
 const names = (list) => list.map((i) => `${i.name}@${i.version ?? '?'}:${[...new Set(i.evidence.map((e) => e.kind))].join('+')}`)
 
 test('packageOfPath: plain, scoped, nested, pnpm (with peer suffixes), Yarn cache', () => {
-  assert.deepEqual(packageOfPath('node_modules/ws/lib/websocket.js'), { name: 'ws', version: null, file: 'lib/websocket.js' })
-  assert.deepEqual(packageOfPath('../../node_modules/a/node_modules/@scope/b/index.js'), { name: '@scope/b', version: null, file: 'index.js' })
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/undici@6.21.0/node_modules/undici/lib/core/errors.js'), { name: 'undici', version: '6.21.0', file: 'lib/core/errors.js' })
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/@babel+core@7.24.0_supports-color@9.0.0/node_modules/@babel/core/lib/index.js'), { name: '@babel/core', version: '7.24.0', file: 'lib/index.js' })
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/react-dom@18.3.1(react@18.3.1)/node_modules/react-dom/index.js'), { name: 'react-dom', version: '18.3.1', file: 'index.js' })
-  assert.deepEqual(packageOfPath('.yarn/cache/@scope-name-npm-1.2.3-0123abcd.zip/node_modules/@scope/name/index.js'), { name: '@scope/name', version: '1.2.3', file: 'index.js' })
+  assert.deepEqual(packageOfPath('node_modules/ws/lib/websocket.js'), { name: 'ws', version: null, file: 'lib/websocket.js', copy: '' })
+  assert.deepEqual(packageOfPath('../../node_modules/a/node_modules/@scope/b/index.js'), { name: '@scope/b', version: null, file: 'index.js', copy: 'node_modules/a/' })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/undici@6.21.0/node_modules/undici/lib/core/errors.js'), { name: 'undici', version: '6.21.0', file: 'lib/core/errors.js', copy: '' })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/@babel+core@7.24.0_supports-color@9.0.0/node_modules/@babel/core/lib/index.js'), { name: '@babel/core', version: '7.24.0', file: 'lib/index.js', copy: '' })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/react-dom@18.3.1(react@18.3.1)/node_modules/react-dom/index.js'), { name: 'react-dom', version: '18.3.1', file: 'index.js', copy: '' })
+  assert.deepEqual(packageOfPath('.yarn/cache/@scope-name-npm-1.2.3-0123abcdef-99.zip/node_modules/@scope/name/index.js'), { name: '@scope/name', version: '1.2.3', file: 'index.js', copy: '' })
   assert.equal(packageOfPath('src/index.js'), null)
   assert.equal(packageOfPath('node_modules/.bin/x'), null)
   // A pnpm directory of another package does not give its version to this one.
-  assert.deepEqual(packageOfPath('node_modules/.pnpm/a@1.0.0/node_modules/b/index.js'), { name: 'b', version: null, file: 'index.js' })
+  assert.deepEqual(packageOfPath('node_modules/.pnpm/a@1.0.0/node_modules/b/index.js'), { name: 'b', version: null, file: 'index.js', copy: 'node_modules/.pnpm/a@1.0.0/' })
 })
 
 test('detectInlined: bundler comments, versioned paths, sourcemaps, banners, vendored manifests; declared and self skipped', () => {
@@ -46,9 +46,27 @@ test('detectInlined: bundler comments, versioned paths, sourcemaps, banners, ven
   ])
 })
 
-test('detectInlined: an unversioned mention merges into the versioned one', () => {
-  const files = new Map([['a.js', '// node_modules/ws/index.js\n// node_modules/.pnpm/ws@8.0.0/node_modules/ws/lib/x.js\n']])
-  assert.deepEqual(names(detectInlined({ name: 'h' }, files)), ['ws@8.0.0:versioned-path+bundler-comment'])
+test('detectInlined: the version of a banner and a comment of the same copy merge; other copies stay apart', () => {
+  const files = new Map([['a.js', '/*! jquery v3.7.1 */\n// node_modules/jquery/dist/jquery.js\nvar x\n// node_modules/.pnpm/ws@8.0.0/node_modules/ws/lib/x.js\n// node_modules/.pnpm/send@0.17.1/node_modules/ws/index.js\n']])
+  assert.deepEqual(names(detectInlined({ name: 'h' }, files)), ['jquery@3.7.1:license-banner+bundler-comment', 'ws@?:bundler-comment', 'ws@8.0.0:versioned-path'])
+})
+
+test('detectInlined: Rolldown regions, React banners, own-version banners, Yarn cache checksums', () => {
+  const files = new Map([
+    ['a.js', '//#region ../../node_modules/react-dom/cjs/react-dom.production.js\nvar a = 1;\n//#endregion\n/** @license React v16.13.1\n * react-is.production.min.js\n */\n/*! Engine.IO v6.6.9 */\n/*! URI.js v4.4.1 */'],
+    ['b.js.map', JSON.stringify({ sources: ['../.yarn/cache/lodash-npm-4.17.21-6382451519-eb835a2e51.zip/node_modules/lodash/lodash.js'] })]
+  ])
+  const found = detectInlined({ name: 'h', version: '6.6.9' }, files)
+  assert.deepEqual(names(found), ['lodash@4.17.21:sourcemap', 'react-dom@?:bundler-comment', 'react-is@16.13.1:license-banner', 'uri-js@4.4.1:license-banner'])
+  const rd = found.find((i) => i.name === 'react-dom')
+  assert.equal(files.get('a.js').slice(rd.modules[0].start, rd.modules[0].end), 'var a = 1;\n')
+})
+
+test('detectInlined: long lines and hostile repetition stay fast', () => {
+  const t0 = Date.now()
+  const files = new Map([['a.js', './node_modules/a'.repeat(40000) + '\n// ' + 'a/'.repeat(40000) + '\n@license' + ' '.repeat(40000) + 'x\n' + ('./node_modules/x/y.js ').repeat(200)]])
+  detectInlined({ name: 'h' }, files)
+  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`)
 })
 
 const tree = (files) => {

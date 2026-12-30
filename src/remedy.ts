@@ -2,7 +2,7 @@
 // not affected by A, or that inlines X no more. Later releases are checked newest first (is any fixed?), then by
 // binary search over the releases after v, assuming that once B ships a fixed copy its later releases do too; the
 // release found is checked itself, so the answer is right for it even if that assumption fails in between.
-import { detectInlined, type PackageManifest } from './detect.js'
+import { detectInlined, isName, isVersion, type PackageManifest } from './detect.js'
 import { type BytesFetcher, untar } from './fingerprint.js'
 import { osvAdvisories, type Fetcher } from './osv.js'
 import { upstreamLock } from './upstream.js'
@@ -19,15 +19,28 @@ export interface Remedy {
 
 /** Numeric x.y.z comparison (pre-releases sort before their release). */
 export function compareVersions (a: string, b: string): number {
-  const pa = a.split(/[-+]/)[0]?.split('.').map(Number) ?? []
-  const pb = b.split(/[-+]/)[0]?.split('.').map(Number) ?? []
+  const [ca = '', pra] = a.split('+')[0]?.split(/-(.*)/s) ?? []
+  const [cb = '', prb] = b.split('+')[0]?.split(/-(.*)/s) ?? []
+  const pa = ca.split('.').map(Number)
+  const pb = cb.split('.').map(Number)
   for (let i = 0; i < 3; i++) { const d = (pa[i] ?? 0) - (pb[i] ?? 0); if (d !== 0) return d }
-  const ra = a.includes('-'); const rb = b.includes('-')
-  return ra === rb ? (a < b ? -1 : a > b ? 1 : 0) : ra ? -1 : 1
+  if (pra === undefined || prb === undefined) return pra === prb ? 0 : pra === undefined ? 1 : -1
+  // Pre-release identifiers: numeric ones numerically (canary.10 after canary.9), others as text (semver).
+  const xa = pra.split('.'); const xb = prb.split('.')
+  for (let i = 0; i < Math.max(xa.length, xb.length); i++) {
+    const u = xa[i]; const v = xb[i]
+    if (u === undefined || v === undefined) return u === undefined ? -1 : 1
+    const nu = /^\d+$/.test(u); const nv = /^\d+$/.test(v)
+    if (nu && nv) { const d = Number(u) - Number(v); if (d !== 0) return d; continue }
+    if (nu !== nv) return nu ? -1 : 1
+    if (u !== v) return u < v ? -1 : 1
+  }
+  return 0
 }
 
 /** The versions of `inlined` that `name@version` inlines: [] if none, null if that cannot be told. */
 export async function inlinedVersions (name: string, version: string, inlined: string, fetcher: Fetcher, bytes: BytesFetcher, notes: string[]): Promise<string[] | null> {
+  if (!isName(name) || !isVersion(version)) return null
   const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
   if (res.status !== 200) { notes.push(`${name}@${version}: registry metadata not read (HTTP ${res.status})`); return null }
   const manifest = JSON.parse(await res.text()) as PackageManifest & { dist?: { tarball?: unknown } }
@@ -39,8 +52,11 @@ export async function inlinedVersions (name: string, version: string, inlined: s
     const rel = f.replace(/^[^/]+\//, '')
     if (/\.(c|m)?js(\.map)?$|(^|\/)package\.json$/.test(rel)) files.set(rel, new TextDecoder().decode(d))
   }
-  const found = detectInlined(manifest, files).filter((i) => i.name === inlined)
-  if (found.length === 0) return []
+  const all = detectInlined(manifest, files)
+  const found = all.filter((i) => i.name === inlined)
+  // Not named: no longer inlined only if the release's files still name what they inline (a release that moved to
+  // minified output names nothing, which says nothing).
+  if (found.length === 0) return all.length > 0 ? [] : null
   const versioned = found.filter((i) => i.version !== null).map((i) => i.version as string)
   if (versioned.length > 0) return [...new Set(versioned)].sort(compareVersions)
   const lock = await upstreamLock(name, version, fetcher, notes)
@@ -57,13 +73,17 @@ export async function inlinedVersions (name: string, version: string, inlined: s
  * what the latest release inlines. Null if the releases could not be read.
  */
 export async function findRemedy (name: string, version: string, inlined: string, advisories: string[], fetcher: Fetcher, bytes: BytesFetcher, notes: string[]): Promise<Remedy | null> {
+  if (!isName(name) || !isVersion(version)) return null
   // The abbreviated document (versions and dist-tags only; the full one of a package such as next is tens of MB).
   const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}`, { headers: { accept: 'application/vnd.npm.install-v1+json' } })
   if (res.status !== 200) { notes.push(`${name}: registry versions not read (HTTP ${res.status})`); return null }
   const doc = JSON.parse(await res.text()) as { versions?: Record<string, unknown>, 'dist-tags'?: Record<string, unknown> }
   const latestTag = doc['dist-tags']?.latest
-  const later = Object.keys(doc.versions ?? {}).filter((v) => !v.includes('-') && compareVersions(v, version) > 0).sort(compareVersions)
-  const latest = typeof latestTag === 'string' ? latestTag : later[later.length - 1] ?? version
+  const later = Object.keys(doc.versions ?? {}).filter((v) => isVersion(v) && !v.includes('-') && compareVersions(v, version) > 0).sort(compareVersions)
+  // The release to recommend: dist-tags.latest if it is newer than the installed one, else the newest later release
+  // (an installed canary or backport line can be newer than "latest").
+  const tag = typeof latestTag === 'string' && isVersion(latestTag) && compareVersions(latestTag, version) > 0 ? latestTag : null
+  const latest = tag ?? later[later.length - 1] ?? version
   const errors: string[] = []
   // Fixed: no inlined copy, or no copy whose version any of the advisories affects.
   const fixedAt = async (v: string): Promise<{ fixed: boolean | null, versions: string[] | null }> => {
@@ -97,6 +117,7 @@ export async function findRemedy (name: string, version: string, inlined: string
     else if (r.fixed === false) lo = mid + 1
     else break // unknown: the latest release is the answer we can vouch for
   }
-  const fixedIn = lo === hi ? (range[hi] ?? latest) : latest
+  // range[hi] (or the latest, if hi is past the end) was checked and is fixed, also when the search stopped early.
+  const fixedIn = range[hi] ?? latest
   return { fixedIn, latest, latestInlines: atLatest.versions }
 }

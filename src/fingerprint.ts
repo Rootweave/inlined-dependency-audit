@@ -16,15 +16,26 @@ export function untar (tgz: Uint8Array, maxFile = 4 * 1024 * 1024): Map<string, 
   const out = new Map<string, Uint8Array>()
   const str = (a: number, b: number): string => new TextDecoder().decode(tar.subarray(a, b)).replace(/\0.*$/s, '')
   let off = 0
+  let longName: string | null = null
   while (off + 512 <= tar.length) {
-    const name = str(off, off + 100)
+    const hdr = off
+    const name = str(hdr, hdr + 100)
     if (name === '') break
-    const size = parseInt(str(off + 124, off + 136).trim() || '0', 8)
-    const type = String.fromCharCode(tar[off + 156] ?? 0)
-    const prefix = str(off + 345, off + 500)
-    const full = prefix ? `${prefix}/${name}` : name
-    if ((type === '0' || type === '\0') && size <= maxFile) out.set(full, tar.subarray(off + 512, off + 512 + size))
+    const sizeField = str(hdr + 124, hdr + 136).trim()
+    // Octal sizes only (base-256 sizes are for files of 8 GB and more); anything else ends the archive.
+    if (!/^[0-7]*$/.test(sizeField)) break
+    const size = parseInt(sizeField || '0', 8)
+    if (!Number.isSafeInteger(size) || size < 0 || hdr + 512 + size > tar.length) break
+    const type = String.fromCharCode(tar[hdr + 156] ?? 0)
+    const data = tar.subarray(hdr + 512, hdr + 512 + size)
     off += 512 + Math.ceil(size / 512) * 512
+    // GNU long names ("L": the next entry's name) and PAX headers ("x": path=...).
+    if (type === 'L') { longName = new TextDecoder().decode(data).replace(/\0.*$/s, ''); continue }
+    if (type === 'x') { const m = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(new TextDecoder().decode(data)); if (m !== null) longName = m[1] as string; continue }
+    const prefix = str(hdr + 345, hdr + 500)
+    const full = longName ?? (prefix ? `${prefix}/${name}` : name)
+    longName = null
+    if ((type === '0' || type === '\0') && size <= maxFile) out.set(full, data)
   }
   return out
 }

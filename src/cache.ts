@@ -11,12 +11,13 @@ export function cachedFetcher (fetcher: Fetcher, dir: string, ttlMs = 3600_000):
   return async (url, init) => {
     // Files at a commit, and npm package versions' metadata, do not change.
     const immutable = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\//.test(url) || /^https:\/\/registry\.npmjs\.org\/[^/]+\/\d[^/]*$/.test(url)
-    const api = url.startsWith('https://api.github.com/') || url.startsWith('https://api.osv.dev/v1/vulns/')
+    // Raw files at a tag or branch (lockfiles looked up by version tag): kept for a day.
+    const api = url.startsWith('https://api.github.com/') || url.startsWith('https://api.osv.dev/v1/vulns/') || url.startsWith('https://raw.githubusercontent.com/')
     if ((init?.method ?? 'GET') !== 'GET' || (!immutable && !api)) return await fetcher(url, init)
     const file = join(dir, createHash('sha256').update(url).digest('hex'))
     try {
       const st = statSync(file)
-      const ttl = url.startsWith('https://api.osv.dev/') ? 24 * 3600_000 : ttlMs
+      const ttl = url.startsWith('https://api.osv.dev/') || url.startsWith('https://raw.githubusercontent.com/') ? 24 * 3600_000 : ttlMs
       if (immutable || Date.now() - st.mtimeMs < ttl) {
         const { status, body } = JSON.parse(readFileSync(file, 'utf8')) as { status: number, body: string }
         return { status, text: async () => body }

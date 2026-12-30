@@ -58,8 +58,9 @@ export function packageRoots (nodeModules: string): string[] {
     try { entries = readdirSync(nm) } catch { return }
     for (const e of entries) {
       if (e === '.bin' || e === '.cache') continue
-      if (e === '.pnpm') {
-        // .pnpm/<name>@<version>/node_modules/<name> holds the files; the other entries there are links.
+      if (e === '.pnpm' || e === '.bun') {
+        // .pnpm/<name>@<version>/node_modules/<name> (Bun's isolated installs: .bun/...) holds the files; the other
+        // entries there are links.
         let stores: string[] = []
         try { stores = readdirSync(join(nm, e)) } catch {}
         for (const s of stores) visit(join(nm, e, s, 'node_modules'), depth + 1)

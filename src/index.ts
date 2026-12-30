@@ -14,7 +14,7 @@ import { type UpstreamLock } from './upstream.js'
 import { untar } from './fingerprint.js'
 import { findRemedy, type Remedy } from './remedy.js'
 
-import { detectInlined, type PackageManifest } from './detect.js'
+import { detectInlined, type InlinedPackage, type PackageManifest } from './detect.js'
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
 export { packageFiles, packageRoots, scanNodeModules, type InstalledPackage, type ScanLimits } from './scan.js'
@@ -73,16 +73,20 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
   const notes: string[] = []
   const packages = scanNodeModules(dir, options.limits, warnings)
   const bytes = options.bytes ?? cachedBytes(null)
-  const locks = new Map<InstalledPackage, UpstreamLock | null>()
+  // Errors (a registry, GitHub or OSV answer that could not be read) make the result incomplete; notes do not.
+  const errors: string[] = []
+  const locks = new Map<InstalledPackage, Promise<UpstreamLock | null>>()
   const lockOf = async (p: InstalledPackage): Promise<UpstreamLock | null> => {
-    if (!locks.has(p)) {
-      let lock = null
-      try { lock = await upstreamLock(p.name, p.version, fetcher, notes) } catch (e) { notes.push(`${p.name}@${p.version}: ${e instanceof Error ? e.message : String(e)}`) }
-      locks.set(p, lock)
+    let pending = locks.get(p)
+    if (pending === undefined) {
+      pending = upstreamLock(p.name, p.version, fetcher, notes, errors).catch((e: unknown) => { errors.push(`${p.name}@${p.version}: ${e instanceof Error ? e.message : String(e)}`); return null })
+      locks.set(p, pending)
     }
-    return locks.get(p) ?? null
+    return await pending
   }
   if (options.upstream !== false) {
+    // The lockfiles first, eight packages at a time.
+    await inPool(packages.filter((p) => p.inlined.some((i) => i.version === null)), 8, lockOf)
     for (const p of packages) {
       const unversioned = p.inlined.filter((i) => i.version === null)
       if (unversioned.length === 0) continue
@@ -93,18 +97,59 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
         const versions = [...(lock.versions.get(i.name) ?? [])].sort()
         if (versions.length === 0) continue
         i.evidence.push({ kind: 'upstream-lockfile', file: where })
+        // An npm lockfile has the copy's install path: that copy's version.
+        const atPath = lock.paths?.get(`${i.copy ?? ''}node_modules/${i.name}`)
         if (versions.length === 1) i.version = versions[0] as string
+        else if (atPath !== undefined) { i.version = atPath; i.versionBy = `the lockfile's entry ${i.copy ?? ''}node_modules/${i.name}` }
         else i.candidates = versions
       }
-      // Several candidates: the bundle's modules of the package compared with each version's files.
-      for (const i of unversioned) {
+      // Several candidates: the bundle's modules of the package compared with each version's files, per bundle file
+      // first (two files can hold different copies at the same path, built at different times), else together.
+      for (const i of [...unversioned]) {
         if (i.candidates === undefined || i.modules === undefined) continue
-        const modules: Array<{ path: string, code: string }> = []
+        const byFile = new Map<string, Array<{ path: string, code: string }>>()
         for (const m of i.modules) {
-          try { modules.push({ path: m.path, code: readFileSync(join(p.path, m.file), 'utf8').slice(m.start, m.end) }) } catch {}
+          try {
+            const list = byFile.get(m.file) ?? []
+            list.push({ path: m.path, code: readFileSync(join(p.path, m.file), 'utf8').slice(m.start, m.end) })
+            byFile.set(m.file, list)
+          } catch {}
         }
-        const choice = await chooseVersion(i.name, i.candidates, modules, fetcher, bytes, notes)
-        const scores = Object.entries(choice.scores).map(([v, d]) => `${v}=${d === null ? 'missing' : d.toFixed(3)}`).join(' ')
+        const describe = (sc: Record<string, number | null>): string => Object.entries(sc).map(([v, d]) => `${v}=${d === null ? 'missing' : d.toFixed(3)}`).join(' ')
+        // Per file: decided versions (with the files that decided them) and the files that decide nothing.
+        const decided = new Map<string, { files: string[], scores: string }>()
+        const undecided: string[] = []
+        let remaining = new Set<string>()
+        if (byFile.size > 1) {
+          for (const [file, modules] of byFile) {
+            const c = await chooseVersion(i.name, i.candidates, modules, fetcher, bytes, notes)
+            if (c.version !== null) {
+              const d = decided.get(c.version) ?? { files: [], scores: describe(c.scores) }
+              d.files.push(file)
+              decided.set(c.version, d)
+            } else { undecided.push(file); for (const v of c.remaining) remaining.add(v) }
+          }
+        }
+        // Files that decide differently, or some that decide and some that do not: separate entries.
+        if (decided.size > 1 || (decided.size === 1 && undecided.length > 0)) {
+          const idx = p.inlined.indexOf(i)
+          const split: InlinedPackage[] = [...decided].map(([version, d]) => ({
+            ...i,
+            version,
+            modules: i.modules?.filter((m) => d.files.includes(m.file)),
+            versionBy: `closest of the lockfile's versions to the modules in ${d.files.join(', ')} (${d.scores})`,
+            evidence: [...i.evidence, { kind: 'module-comparison', file: d.files[0] as string }]
+          }))
+          for (const e of split) delete e.candidates
+          if (undecided.length > 0) {
+            if (remaining.size === 0) remaining = new Set(i.candidates)
+            split.push({ ...i, candidates: [...remaining].sort(), modules: i.modules?.filter((m) => undecided.includes(m.file)), versionBy: `not decided by the modules in ${undecided.join(', ')}` })
+          }
+          p.inlined.splice(idx, 1, ...split)
+          continue
+        }
+        const choice = await chooseVersion(i.name, i.candidates, [...byFile.values()].flat(), fetcher, bytes, notes)
+        const scores = describe(choice.scores)
         if (choice.version !== null) {
           i.version = choice.version
           delete i.candidates
@@ -117,8 +162,7 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
       }
     }
   }
-  const errors: string[] = []
-  if (options.deep === true && options.upstream !== false) await fingerprintStep(packages, lockOf, fetcher, bytes, notes, errors)
+  if (options.deep === true && options.upstream !== false) await fingerprintStep(packages, lockOf, fetcher, bytes, notes, errors, options.limits?.maxFile)
   const pairs = packages.flatMap((p) => p.inlined.flatMap((i) => (i.version !== null ? [i.version] : i.candidates ?? []).map((version) => ({ name: i.name, version }))))
   const advisories = await osvAdvisories(pairs, fetcher, errors)
   const findings: Finding[] = []
@@ -128,6 +172,8 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
       if (i.version === null && i.candidates === undefined) { versionUnknown.push({ package: p.name, version: p.version, inlined: i.name }); continue }
       for (const v of i.version !== null ? [i.version] : i.candidates ?? []) {
         const ids = advisories.get(`${i.name}@${v}`)
+        // Two copies that turned out to be the same version: one finding.
+        if (findings.some((f) => f.path === p.path && f.inlined === i.name && f.inlinedVersion === v)) continue
         if (ids !== null && ids !== undefined && ids.length > 0) findings.push({ package: p.name, version: p.version, path: p.path, inlined: i.name, inlinedVersion: v, advisories: ids, evidence: i.evidence, ...(i.candidates !== undefined ? { candidates: i.candidates } : {}) })
       }
     }
@@ -137,6 +183,8 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
     const done = new Map<string, Remedy | null>()
     for (const f of findings) {
       const key = `${f.package}@${f.version}>${f.inlined}`
+      // Fingerprint findings: a later release would need fingerprinting too (not done yet), so no remedy.
+      if (f.evidence.some((e) => e.kind === 'fingerprint')) { f.remedy = null; continue }
       if (!done.has(key)) {
         const ids = [...new Set(findings.filter((g) => `${g.package}@${g.version}>${g.inlined}` === key).flatMap((g) => g.advisories))]
         let r: Remedy | null = null
@@ -154,7 +202,8 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
  * packages its upstream lockfile pins that it neither declares nor already names, with OSV advisories, are looked for
  * by code fingerprints (winnow.ts). Only packages with advisories are fingerprinted (each needs its npm tarball).
  */
-async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: InstalledPackage) => Promise<UpstreamLock | null>, fetcher: Fetcher, bytes: BytesFetcher, notes: string[], errors: string[]): Promise<void> {
+async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: InstalledPackage) => Promise<UpstreamLock | null>, fetcher: Fetcher, bytes: BytesFetcher, notes: string[], errors: string[], maxFile?: number): Promise<void> {
+  await inPool(packages.filter((p) => p.jsBytes >= 100 * 1024), 8, lockOf)
   const prints = new Map<string, Set<number> | null>()
   // Candidates that are bundles themselves (pnpm, prettier...) share the libraries they inline with the host and match
   // through those: they are not fingerprinted.
@@ -205,7 +254,7 @@ async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: Instal
     const wanted = names.flatMap((name) => [...(lock.versions.get(name) ?? [])].map((v): [string, string] => [name, v]))
     for (let k = 0; k < wanted.length; k += 8) await Promise.all(wanted.slice(k, k + 8).map(async ([n, v]) => await printsOf(n, v)))
     const bundle = new Set<number>()
-    for (const [f, t] of packageFiles(p.path)) if (/\.(c|m)?js$/.test(f)) for (const h of fingerprints(t)) bundle.add(h)
+    for (const [f, t] of packageFiles(p.path, maxFile)) if (/\.(c|m)?js$/.test(f)) for (const h of fingerprints(t)) bundle.add(h)
     for (const name of names) {
       // All the lockfile's versions of the package compete (a fixed one may be the inlined one).
       const all = [...(lock.versions.get(name) ?? [])].sort()
@@ -231,4 +280,12 @@ async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: Instal
     }
     p.inlined.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   }
+}
+
+/** Runs `fn` over `items`, at most `n` at a time. */
+async function inPool<T> (items: T[], n: number, fn: (item: T) => Promise<unknown>): Promise<void> {
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++] as T)
+  }))
 }
