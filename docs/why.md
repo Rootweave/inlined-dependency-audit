@@ -74,3 +74,12 @@ front-end libraries; research tools (Aletheia, Debun) target web pages. Advantag
 (3) code-identity + version-discriminating fingerprints where nothing else exists, precision measured against (1)
 as ground truth and published, (4) a historical index of popular bundling packages so the report can say which
 release of the bundling package inlines a fixed version ("update vite to >= x").
+
+## Version choice measured (2026-12-30, scripts/version-precision.mjs)
+
+Ground truth: inlined packages whose bundle comments carry the version (pnpm paths) in next 16.5.3, vite 8.4.6,
+storybook 11.1.2, rolldown and the other packages of the example project. With the version hidden: 99 are pinned
+once in the bundling package's upstream lockfile, and that version is the true one; for 2 the true version is not in
+the lockfile at all (the lockfile step would be wrong there). 23 are pinned in several versions: the module
+comparison chose 18, all right (0 wrong), and left 5 undecided with the true version among the remaining
+candidates (identical files, or distances within 0.02).

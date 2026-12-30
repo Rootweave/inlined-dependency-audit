@@ -80,7 +80,13 @@ lockfile at the commit it was published from (npm's `gitHead`, else the tag
 `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`, next to
 the package (`repository.directory`) or at the repository root. If the
 lockfile pins several versions of the package, all of them are reported as
-candidates, each with its own advisories.
+candidates, each with its own advisories, unless the bundle's own modules
+decide: esbuild and Bun name each module's path inside the package, so each
+candidate version's file at that path is compared with the bundled code; a
+version without the file is out, and the closest one is chosen if it is
+closer than every other by at least 0.02 (token difference). Measured on
+bundles whose comments carry the version (docs/why.md): 18 of 23 such
+choices made, all right; 5 left as candidates.
 
 ## Limitations (so far)
 
@@ -94,11 +100,11 @@ candidates, each with its own advisories.
   upstream lockfiles, 124 of 742 inlined packages in the example project are
   left without one (no lockfile at the published commit, or the package not
   in it); they are listed in the JSON output (`versionUnknown`) and not
-  checked against OSV. Where the lockfile pins several versions, which one
-  was inlined is not determined yet (planned: version-specific
-  fingerprints).
+  checked against OSV. Where the lockfile pins several versions and the
+  modules do not decide, all candidates are reported.
 - The lockfile at the published commit says what the build could have used;
-  if the published files were built differently, the version can differ.
+  if the published files were built differently, the version can differ (2
+  of 124 measured cases had the inlined version missing from the lockfile).
 - License banners use display names (`jQuery`); they are lowercased and kept
   only if they are valid npm package names.
 
