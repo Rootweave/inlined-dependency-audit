@@ -63,7 +63,8 @@ export function lockedVersions (file: string, text: string): Map<string, Set<str
 }
 
 /**
- * package-lock.json / npm-shrinkwrap.json v2/v3: install path ("node_modules/send/node_modules/debug") -> version. A
+ * package-lock.json / npm-shrinkwrap.json v2/v3: install path ("node_modules/send/node_modules/debug", also in a
+ * workspace: "packages/x/node_modules/debug") -> version. A
  * bundle that names a copy by its path in the repository's node_modules ("node_modules/send/node_modules/debug/...")
  * gets that copy's version. Null for other lockfiles.
  */
@@ -75,9 +76,8 @@ export function lockedPaths (file: string, text: string): Map<string, string> | 
   if (typeof lock?.packages !== 'object' || lock.packages === null) return null
   const out = new Map<string, string>()
   for (const [k, v] of Object.entries(lock.packages)) {
-    const i = k.indexOf('node_modules/')
-    if (i < 0 || typeof v !== 'object' || v === null || v.link === true || typeof v.version !== 'string' || !VERSION.test(v.version)) continue
-    out.set(k.slice(i), v.version)
+    if (!k.includes('node_modules/') || typeof v !== 'object' || v === null || v.link === true || typeof v.version !== 'string' || !VERSION.test(v.version)) continue
+    out.set(k, v.version)
   }
   return out
 }

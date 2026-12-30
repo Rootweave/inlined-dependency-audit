@@ -18,7 +18,7 @@ import { detectInlined, type InlinedPackage, type PackageManifest } from './dete
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
 export { packageFiles, packageRoots, scanNodeModules, type InstalledPackage, type ScanLimits } from './scan.js'
-export { lockedVersions } from './lockfile.js'
+export { lockedPaths, lockedVersions } from './lockfile.js'
 export { githubRepository, upstreamLock, type UpstreamLock } from './upstream.js'
 export { chooseVersion, tokenDistance, tokens, type VersionChoice } from './versions.js'
 export { cachedBytes, type BytesFetcher } from './fingerprint.js'
@@ -100,10 +100,13 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
         const versions = [...(lock.versions.get(i.name) ?? [])].sort()
         if (versions.length === 0) continue
         i.evidence.push({ kind: 'upstream-lockfile', file: where })
-        // An npm lockfile has the copy's install path: that copy's version.
-        const atPath = lock.paths?.get(`${i.copy ?? ''}node_modules/${i.name}`)
+        // An npm lockfile has the copy's install path, at the repository root or in the package's workspace (the bundler
+        // may have read either): that copy's version, or both as candidates if they differ.
+        const key = `${i.copy ?? ''}node_modules/${i.name}`
+        const atPath = [...new Set([lock.paths?.get(key), lock.directory !== '' ? lock.paths?.get(`${lock.directory}/${key}`) : undefined].filter((v): v is string => v !== undefined))]
         if (versions.length === 1) i.version = versions[0] as string
-        else if (atPath !== undefined) { i.version = atPath; i.versionBy = `the lockfile's entry ${i.copy ?? ''}node_modules/${i.name}` }
+        else if (atPath.length === 1) { i.version = atPath[0] as string; i.versionBy = `the lockfile's entry for ${key}` }
+        else if (atPath.length > 1) { i.candidates = atPath.sort(); i.versionBy = `the lockfile's entries for ${key} (root and workspace)` }
         else i.candidates = versions
       }
       // Several candidates: the bundle's modules of the package compared with each version's files, per bundle file
@@ -133,20 +136,24 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
             } else { undecided.push(file); for (const v of c.remaining) remaining.add(v) }
           }
         }
+        // Files that show the package without modules (sourcemaps, webpack ids) decide nothing either.
+        const shownIn = [...new Set(i.evidence.filter((e) => e.kind !== 'upstream-lockfile').map((e) => e.file))]
+        for (const f of shownIn) if (!byFile.has(f) && !undecided.includes(f)) undecided.push(f)
         // Files that decide differently, or some that decide and some that do not: separate entries.
         if (decided.size > 1 || (decided.size === 1 && undecided.length > 0)) {
+          const own = (files: string[]): InlinedPackage['evidence'] => i.evidence.filter((e) => e.kind === 'upstream-lockfile' || files.includes(e.file))
           const idx = p.inlined.indexOf(i)
           const split: InlinedPackage[] = [...decided].map(([version, d]) => ({
             ...i,
             version,
             modules: i.modules?.filter((m) => d.files.includes(m.file)),
             versionBy: `closest of the lockfile's versions to the modules in ${d.files.join(', ')} (${d.scores})`,
-            evidence: [...i.evidence, { kind: 'module-comparison', file: d.files[0] as string }]
+            evidence: [...own(d.files), { kind: 'module-comparison', file: d.files[0] as string }]
           }))
           for (const e of split) delete e.candidates
           if (undecided.length > 0) {
             if (remaining.size === 0) remaining = new Set(i.candidates)
-            split.push({ ...i, candidates: [...remaining].sort(), modules: i.modules?.filter((m) => undecided.includes(m.file)), versionBy: `not decided by the modules in ${undecided.join(', ')}` })
+            split.push({ ...i, candidates: [...remaining].sort(), evidence: own(undecided), modules: i.modules?.filter((m) => undecided.includes(m.file)), versionBy: `not decided by the modules in ${undecided.join(', ')}` })
           }
           p.inlined.splice(idx, 1, ...split)
           continue
@@ -175,8 +182,14 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
       if (i.version === null && i.candidates === undefined) { versionUnknown.push({ package: p.name, version: p.version, inlined: i.name }); continue }
       for (const v of i.version !== null ? [i.version] : i.candidates ?? []) {
         const ids = advisories.get(`${i.name}@${v}`)
-        // Two copies that turned out to be the same version: one finding.
-        if (findings.some((f) => f.path === p.path && f.inlined === i.name && f.inlinedVersion === v)) continue
+        // Two copies that turned out to be the same version: one finding (loaded if either is, exact if either is).
+        const same = findings.find((f) => f.path === p.path && f.inlined === i.name && f.inlinedVersion === v)
+        if (same !== undefined) {
+          if (i.inEntryFiles !== false) delete same.inEntryFiles
+          if (i.candidates === undefined) delete same.candidates
+          for (const e of i.evidence) if (!same.evidence.some((x) => x.kind === e.kind && x.file === e.file) && same.evidence.length < 40) same.evidence.push(e)
+          continue
+        }
         if (ids !== null && ids !== undefined && ids.length > 0) findings.push({ package: p.name, version: p.version, path: p.path, inlined: i.name, inlinedVersion: v, advisories: ids, evidence: i.evidence, ...(i.inEntryFiles === false ? { inEntryFiles: false } : {}), ...(i.candidates !== undefined ? { candidates: i.candidates } : {}) })
       }
     }

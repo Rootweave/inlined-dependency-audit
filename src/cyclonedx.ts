@@ -22,8 +22,12 @@ const CONFIDENCE: Record<string, [number, string]> = {
   fingerprint: [0.7, 'hash-comparison']
 }
 
-function inlinedComponent (host: string, i: InlinedPackage): object {
-  const ref = `${host}#inlined:${purl(i.name, i.version)}`
+function inlinedComponent (host: string, i: InlinedPackage, used: Set<string>): object {
+  // Two copies of one package (same version, or both unversioned) get distinct refs.
+  const base = `${host}#inlined:${purl(i.name, i.version)}`
+  let ref = base
+  for (let n = 2; used.has(ref); n++) ref = `${base}:${n}`
+  used.add(ref)
   const methods = [...new Map(i.evidence.map((e) => [e.kind, e])).values()].map((e) => ({
     technique: CONFIDENCE[e.kind]?.[1] ?? 'other',
     confidence: CONFIDENCE[e.kind]?.[0] ?? 0.5,
@@ -49,6 +53,7 @@ export function toCycloneDX (result: AuditResult, toolVersion: string, root: { n
   const vulnerabilities = new Map<string, { id: string, affects: Set<string> }>()
   // The same name@version can be installed at several paths: bom-refs stay unique.
   const used = new Map<string, number>()
+  const refs = new Set<string>()
   const components = result.packages.map((p) => {
     const base = purl(p.name, p.version)
     const n = used.get(base) ?? 0
@@ -68,7 +73,7 @@ export function toCycloneDX (result: AuditResult, toolVersion: string, root: { n
       name: p.name,
       version: p.version,
       purl: base,
-      ...(p.inlined.length > 0 ? { components: p.inlined.map((i) => inlinedComponent(host, i)) } : {})
+      ...(p.inlined.length > 0 ? { components: p.inlined.map((i) => inlinedComponent(host, i, refs)) } : {})
     }
   })
   return {

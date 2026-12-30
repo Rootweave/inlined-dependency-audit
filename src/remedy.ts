@@ -59,15 +59,22 @@ export async function inlinedVersions (name: string, version: string, inlined: s
   // Not named: no longer inlined only if the release's files still name what they inline (a release that moved to
   // minified output names nothing, which says nothing).
   if (found.length === 0) return all.length > 0 ? [] : null
-  const versioned = found.filter((i) => i.version !== null).map((i) => i.version as string)
-  if (versioned.length > 0) return [...new Set(versioned)].sort(compareVersions)
-  const lock = await upstreamLock(name, version, fetcher, notes)
-  const candidates = [...(lock?.versions.get(inlined) ?? [])].sort(compareVersions)
-  if (candidates.length === 0) return null
-  if (candidates.length === 1) return candidates
-  const modules = found.flatMap((i) => (i.modules ?? []).map((m) => ({ path: m.path, code: (files.get(m.file) ?? '').slice(m.start, m.end) })))
-  const choice = await chooseVersion(inlined, candidates, modules, fetcher, bytes, notes)
-  return choice.version !== null ? [choice.version] : choice.remaining
+  // Every copy counts: versioned ones as they are, the others through the upstream lockfile (and their modules).
+  const out = new Set(found.filter((i) => i.version !== null).map((i) => i.version as string))
+  const unversioned = found.filter((i) => i.version === null)
+  if (unversioned.length > 0) {
+    const lock = await upstreamLock(name, version, fetcher, notes)
+    const candidates = [...(lock?.versions.get(inlined) ?? [])].sort(compareVersions)
+    if (candidates.length === 0) return null
+    for (const i of unversioned) {
+      if (candidates.length === 1) { out.add(candidates[0] as string); continue }
+      const modules = (i.modules ?? []).map((m) => ({ path: m.path, code: (files.get(m.file) ?? '').slice(m.start, m.end) }))
+      const choice = await chooseVersion(inlined, candidates, modules, fetcher, bytes, notes)
+      // Undecided: all remaining candidates count (fixed only if none of them is affected).
+      for (const v of choice.version !== null ? [choice.version] : choice.remaining) out.add(v)
+    }
+  }
+  return [...out].sort(compareVersions)
 }
 
 /**
@@ -105,6 +112,7 @@ export async function findRemedy (name: string, version: string, inlined: string
   if (compareVersions(latest, version) <= 0) return { fixedIn: null, latest, latestInlines: null }
   const atLatest = await fixedAt(latest)
   notes.push(...errors.map((e) => `${name}: ${e}`))
+  const reported = errors.length
   if (atLatest.fixed !== true) return { fixedIn: null, latest, latestInlines: atLatest.versions }
   // The first fixed release among `range` (sorted), given that `top` (after them) is fixed: binary search.
   const firstFixed = async (range: string[], top: string): Promise<string> => {
@@ -123,12 +131,14 @@ export async function findRemedy (name: string, version: string, inlined: string
   }
   const fixedIn = await firstFixed(later.filter((v) => compareVersions(v, latest) < 0), latest)
   // In a later major version: is there a fixed release in the installed major line too?
-  const major = (v: string): number => Number(v.split('.')[0])
+  // The major line: 2 for 2.x, 0.4 for 0.4.x (semver: below 1.0 the minor version is the breaking one).
+  const major = (v: string): string => { const [a = '', b = ''] = v.split('.'); return a === '0' ? `0.${b}` : a }
   let fixedInSameMajor: string | null | undefined
   if (major(fixedIn) !== major(version)) {
     const same = later.filter((v) => major(v) === major(version))
     const top = same[same.length - 1]
     fixedInSameMajor = top === undefined || (await fixedAt(top)).fixed !== true ? null : await firstFixed(same.slice(0, -1), top)
   }
+  notes.push(...errors.slice(reported).map((e) => `${name}: ${e}`))
   return { fixedIn, latest, latestInlines: atLatest.versions, ...(fixedInSameMajor !== undefined ? { fixedInSameMajor } : {}) }
 }

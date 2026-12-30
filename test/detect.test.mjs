@@ -56,7 +56,7 @@ test('detectInlined: Rolldown regions, React banners, own-version banners, Yarn 
     ['a.js', '//#region ../../node_modules/react-dom/cjs/react-dom.production.js\nvar a = 1;\n//#endregion\n/** @license React v16.13.1\n * react-is.production.min.js\n */\n/*! Engine.IO v6.6.9 */\n/*! URI.js v4.4.1 */'],
     ['b.js.map', JSON.stringify({ sources: ['../.yarn/cache/lodash-npm-4.17.21-6382451519-eb835a2e51.zip/node_modules/lodash/lodash.js'] })]
   ])
-  const found = detectInlined({ name: 'h', version: '6.6.9' }, files)
+  const found = detectInlined({ name: 'engine.io-client', version: '6.6.9' }, files)
   assert.deepEqual(names(found), ['lodash@4.17.21:sourcemap', 'react-dom@?:bundler-comment', 'react-is@16.13.1:license-banner', 'uri-js@4.4.1:license-banner'])
   const rd = found.find((i) => i.name === 'react-dom')
   assert.equal(files.get('a.js').slice(rd.modules[0].start, rd.modules[0].end), 'var a = 1;\n')
@@ -97,11 +97,31 @@ test('audit: OSV findings for versioned inlined packages; a failed OSV answer is
     'node_modules/a/package.json': JSON.stringify({ name: 'a', version: '1.0.0' }),
     'node_modules/a/dist/x.js': '// node_modules/.pnpm/ws@8.0.0/node_modules/ws/index.js\n// node_modules/qs/index.js\n'
   })
-  const ok = async (url, init) => ({ status: 200, text: async () => JSON.stringify({ results: JSON.parse(init.body).queries.map((q) => (q.package.name === 'ws' ? { vulns: [{ id: 'GHSA-x' }] } : {})) }) })
+  const ok = async (url, init) => url.endsWith('querybatch') ? ({ status: 200, text: async () => JSON.stringify({ results: JSON.parse(init.body).queries.map((q) => (q.package.name === 'ws' ? { vulns: [{ id: 'GHSA-x' }] } : {})) }) }) : { status: 404, text: async () => '' }
   const r = await auditNodeModules(root, { fetch: ok })
   assert.equal(r.incomplete, false)
   assert.deepEqual(r.findings.map((f) => `${f.package}>${f.inlined}@${f.inlinedVersion}:${f.advisories}`), ['a>ws@8.0.0:GHSA-x'])
   assert.deepEqual(r.versionUnknown, [{ package: 'a', version: '1.0.0', inlined: 'qs' }])
-  const short = async () => ({ status: 200, text: async () => JSON.stringify({ results: [] }) })
+  const short = async (url) => url.endsWith('querybatch') ? ({ status: 200, text: async () => JSON.stringify({ results: [] }) }) : { status: 404, text: async () => '' }
   assert.equal((await auditNodeModules(root, { fetch: short })).incomplete, true)
+})
+
+test('review 2: IIFE indentation; a host-version banner of another package kept; a banner in another file does not version a copy', () => {
+  const files = new Map([
+    ['dist/iife.js', '(() => {\n  // node_modules/foo/index.js\n  var foo = 1;\n})();\n/*! lodash v1.2.0 */'],
+    ['dist/a.js', '// node_modules/bar/index.js\nvar bar\n'],
+    ['dist/legacy.min.js', '/*! bar v1.0.0 */']
+  ])
+  const found = detectInlined({ name: 'host', version: '1.2.0' }, files)
+  assert.deepEqual(found.map((i) => `${i.name}@${i.version ?? '?'}`), ['bar@?', 'bar@1.0.0', 'foo@?', 'lodash@1.2.0'])
+})
+
+test('review 2: evidence cap does not hide a reachable file; reachable test directories are searched', () => {
+  const files = new Map()
+  for (let k = 0; k < 25; k++) files.set(`dist/locales/l${k}.min.js`, '/*! foo v1.0.0 */')
+  files.set('dist/main.js', '/*! foo v1.0.0 */')
+  files.set('dist/test/index.js', '// node_modules/aria-query/index.js\nvar a\n')
+  const found = detectInlined({ name: 'host' }, files, new Set(['dist/main.js', 'dist/test/index.js']))
+  assert.equal(found.find((i) => i.name === 'foo').inEntryFiles, true)
+  assert.ok(found.some((i) => i.name === 'aria-query'))
 })

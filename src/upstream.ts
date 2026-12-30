@@ -12,8 +12,10 @@ export interface UpstreamLock {
   refKind: 'gitHead' | 'tag'
   file: string
   versions: Map<string, Set<string>>
-  /** npm lockfiles: install path (from "node_modules/") -> version. */
+  /** npm lockfiles: install path (the lockfile's key) -> version. */
   paths?: Map<string, string>
+  /** The bundling package's directory in the repository (`repository.directory`), '' at the root. */
+  directory: string
 }
 
 const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock']
@@ -37,7 +39,8 @@ export async function upstreamLock (name: string, version: string, fetcher: Fetc
     return null
   }
   let meta: { gitHead?: unknown, repository?: unknown }
-  try { meta = JSON.parse(await metaRes.text()) } catch { notes.push(`${name}@${version}: registry metadata not JSON`); return null }
+  try { meta = JSON.parse(await metaRes.text()) } catch { (errors ?? notes).push(`${name}@${version}: registry metadata not JSON`); return null }
+  if (typeof meta !== 'object' || meta === null) { (errors ?? notes).push(`${name}@${version}: registry metadata not an object`); return null }
   const repository = githubRepository(meta.repository)
   if (repository === null) { notes.push(`${name}@${version}: no GitHub repository in its metadata`); return null }
   const dirField = typeof meta.repository === 'object' && meta.repository !== null ? (meta.repository as { directory?: unknown }).directory : undefined
@@ -55,7 +58,7 @@ export async function upstreamLock (name: string, version: string, fetcher: Fetc
         const text = await res.text()
         const versions = lockedVersions(file, text)
         const paths = lockedPaths(file, text)
-        if (versions !== null) return { repository, ref, refKind, file, versions, ...(paths !== null ? { paths } : {}) }
+        if (versions !== null) return { repository, ref, refKind, file, versions, directory: dir, ...(paths !== null ? { paths } : {}) }
       }
     }
   }

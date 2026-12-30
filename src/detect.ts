@@ -120,7 +120,7 @@ const SKIP_DIRS = /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|__fixtures_
 const MAX_LINE = 4096
 
 /** The inlined packages in a package's files (path relative to the package root -> text). */
-export function detectInlined (manifest: PackageManifest, files: Map<string, string>): InlinedPackage[] {
+export function detectInlined (manifest: PackageManifest, files: Map<string, string>, reachable?: Set<string>): InlinedPackage[] {
   const self = typeof manifest.name === 'string' ? manifest.name : ''
   const selfVersion = typeof manifest.version === 'string' ? manifest.version : ''
   const declared = new Set<string>()
@@ -132,12 +132,19 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
   // For versioned entries: the copies (node_modules paths) seen with a version, to merge unversioned mentions of the
   // same copy into them.
   const copiesOf = new Map<InlinedPackage, Set<string>>()
-  const add = (name: string, version: string | null, kind: EvidenceKind, file: string, copy = '', rawCopy = ''): InlinedPackage | null => {
+  // Every file that shows each entry (uncapped, unlike `evidence`), for the reachability rule and merging.
+  const filesOf = new Map<InlinedPackage, Set<string>>()
+  // Versioned entries from banners and vendored manifests: the files they are in (merged only with copies named in
+  // the same file).
+  const fileVersioned = new Map<InlinedPackage, Set<string>>()
+  const add = (name: string, version: string | null, kind: EvidenceKind, file: string, copy = '', rawCopy: string | null = null): InlinedPackage | null => {
     if (name === self || declared.has(name) || !isName(name)) return null
     const key = version !== null ? `${name}@${version}` : `${name}#${copy}`
     let entry = found.get(key)
     if (entry === undefined) { entry = { name, version, evidence: [], ...(version === null && copy !== '' ? { copy } : {}) }; found.set(key, entry) }
-    if (version !== null) { const set = copiesOf.get(entry) ?? new Set<string>(); set.add(rawCopy); copiesOf.set(entry, set) }
+    if (version !== null && rawCopy !== null) { const set = copiesOf.get(entry) ?? new Set<string>(); set.add(rawCopy); copiesOf.set(entry, set) }
+    if (version !== null && rawCopy === null) { const set = fileVersioned.get(entry) ?? new Set<string>(); set.add(file); fileVersioned.set(entry, set) }
+    { const set = filesOf.get(entry) ?? new Set<string>(); set.add(file.replace(/\.map$/, '')); filesOf.set(entry, set) }
     if (!entry.evidence.some((e) => e.kind === kind && e.file === file) && entry.evidence.length < 20) entry.evidence.push({ kind, file })
     return entry
   }
@@ -146,19 +153,21 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     if (pkg === null) return { entry: null, pkg }
     // The copy as the path names it, also for versioned paths (for merging).
     const p = path.replace(/\\/g, '/')
-    const rawCopy = p.slice(Math.max(0, p.indexOf('node_modules/')), p.lastIndexOf('node_modules/'))
+    // From the first node_modules (or Yarn's .yarn/ cache) to the package: the copy, with its store directory.
+    const from = [p.indexOf('node_modules/'), p.indexOf('.yarn/')].filter((x) => x >= 0)
+    const rawCopy = p.slice(Math.min(...from, p.lastIndexOf('node_modules/')), p.lastIndexOf('node_modules/'))
     const k: EvidenceKind = pkg.version !== null && kind !== 'sourcemap' ? 'versioned-path' : kind
     return { entry: add(pkg.name, pkg.version, k, file, pkg.copy, rawCopy), pkg }
   }
   for (const [file, text] of files) {
     // Tests, fixtures, examples and templates are not what the package runs (and name made-up packages).
-    if (SKIP_DIRS.test(file)) continue
+    if (SKIP_DIRS.test(file) && reachable?.has(file.replace(/\.map$/, '')) !== true) continue
     if (/(^|\/)package\.json$/.test(file) && file !== 'package.json') {
       // A vendored copy keeps its manifest (Next.js: dist/compiled/<pkg>/package.json).
       try {
         const m = JSON.parse(text) as { name?: unknown, version?: unknown, private?: unknown }
         // Not the package's own sub-manifests: private ones (internal plugins) and directory stubs ("bin", "dist").
-        if (typeof m.name === 'string' && typeof m.version === 'string' && isVersion(m.version) && m.private !== true && !/^(?:bin|dist|lib|src|esm|cjs|es|build|types|module|node|browser)$/.test(m.name)) add(m.name, m.version, 'vendored-package-json', file)
+        if (typeof m === 'object' && m !== null && typeof m.name === 'string' && typeof m.version === 'string' && isVersion(m.version) && m.private !== true && !/^(?:bin|dist|lib|src|esm|cjs|es|build|types|module|node|browser)$/.test(m.name)) add(m.name, m.version, 'vendored-package-json', file)
       } catch {}
       continue
     }
@@ -178,8 +187,10 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     for (const line of text.split('\n')) {
       const lineStart = offset
       offset += line.length + 1
-      if (line.length > MAX_LINE || !line.startsWith('//') && !line.includes('./node_modules/')) continue
-      const l = line.replace(/\r$/, '')
+      if (line.length > MAX_LINE) continue
+      // esbuild's IIFE output indents its comments.
+      const l = line.replace(/\r$/, '').trimStart()
+      if (!l.startsWith('//') && !l.includes('./node_modules/')) continue
       if (l === '//#endregion') { close(lineStart); continue }
       const c = /^\/\/(?: |#region )(\S{1,2048})$/.exec(l)
       if (c !== null) {
@@ -199,22 +210,39 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     // with the package's own version is the package itself under a display name.
     for (const m of text.matchAll(new RegExp(String.raw`(?:\/\*!|@license)[ \t*]{0,20}([A-Za-z0-9@][\w.@/-]{0,80}?)[ \t]{1,5}v?(${VERSION})\b`, 'g'))) {
       const version = m[2] as string
-      if (version === selfVersion) continue
       let name = (m[1] as string).toLowerCase()
       const nextLine = /^[^\n]{0,200}\n[ \t]*\*[ \t]*((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*?)\.(?:production|development|profiling)\b/.exec(text.slice((m.index as number) + m[0].length, (m.index as number) + m[0].length + 400))
       if (nextLine !== null) name = nextLine[1] as string
       name = DISPLAY_NAMES[name] ?? name
+      // The package itself under a display name (its own version, and a name that is part of its own).
+      if (version === selfVersion && self !== '' && (name === self || self.includes(name) || name.includes(self))) continue
       if (isName(name)) add(name, version, 'license-banner', file)
     }
   }
-  // A copy named without a version that is also named with one (same node_modules path): the versioned entry has it.
+  // A copy named without a version that is also named with one: the same node_modules path, or (banners, vendored
+  // manifests) the same file and only one such version of it there.
   for (const [key, entry] of found) {
     if (entry.version !== null) continue
-    const target = [...found.values()].find((e) => e.name === entry.name && e.version !== null && (copiesOf.get(e)?.has(entry.copy ?? '') ?? false))
+    const mine = filesOf.get(entry) ?? new Set<string>()
+    const byPath = [...found.values()].filter((e) => e.name === entry.name && e.version !== null && (copiesOf.get(e)?.has(entry.copy ?? '') ?? false))
+    const byFile = (entry.copy ?? '') === '' ? [...found.values()].filter((e) => e.name === entry.name && e.version !== null && [...(fileVersioned.get(e) ?? [])].some((f) => mine.has(f))) : []
+    const target = byPath.length === 1 ? byPath[0] : byPath.length === 0 && byFile.length === 1 ? byFile[0] : undefined
     if (target === undefined) continue
     for (const ev of entry.evidence) if (!target.evidence.some((x) => x.kind === ev.kind && x.file === ev.file) && target.evidence.length < 20) target.evidence.push(ev)
     for (const m of entry.modules ?? []) if ((target.modules ??= []).length < 64) target.modules.push(m)
+    const tf = filesOf.get(target) ?? new Set<string>()
+    for (const f of mine) tf.add(f)
+    filesOf.set(target, tf)
     found.delete(key)
+  }
+  // Shipped but maybe unused: every file showing the package is a standalone build (.min.js, UMD, IIFE, .global.js)
+  // that the entry points do not reach (frameworks load chunks by computed paths, which reach.ts does not follow).
+  if (reachable !== undefined) {
+    const standalone = (f: string): boolean => /\.min\.(?:c|m)?js$|(?:^|[./-])umd(?:[./-]|$)|\.global\.js$|\.iife\./.test(f)
+    for (const e of found.values()) {
+      const shown = [...(filesOf.get(e) ?? [])]
+      e.inEntryFiles = shown.length === 0 || shown.some((f) => reachable.has(f) || !files.has(f) || !standalone(f))
+    }
   }
   return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : (a.version ?? '') < (b.version ?? '') ? -1 : (a.version ?? '') > (b.version ?? '') ? 1 : (a.copy ?? '') < (b.copy ?? '') ? -1 : 1))
 }
