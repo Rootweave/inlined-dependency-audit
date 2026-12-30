@@ -1,0 +1,12 @@
+import { cachedBytes, literals, untar } from '../dist/fingerprint.js'
+const [pkg, ver, cand, cver] = process.argv.slice(2)
+const bytes = cachedBytes('/tmp/npm-bundled-cache')
+const meta = async (n, v) => (await fetch(`https://registry.npmjs.org/${n.replace('/', '%2F')}/${v}`)).json()
+const pm = await meta(pkg, ver); const cm = await meta(cand, cver)
+const files = untar(await bytes(pm.dist.tarball), 32 * 1024 * 1024)
+const byFile = new Map()
+for (const [f, d] of files) if (/\.(c|m)?js$/.test(f)) byFile.set(f, new TextDecoder().decode(d))
+const lits = literals(untar(await bytes(cm.dist.tarball)))
+const hits = [...lits].filter((l) => [...byFile.values()].some((t) => t.includes(l)))
+console.log(`${cand}@${cver}: ${lits.size} literals, ${hits.length} in ${pkg}@${ver}`)
+for (const h of hits.slice(0, 8)) console.log('  ', JSON.stringify(h).slice(0, 100), '->', [...byFile].filter(([, t]) => t.includes(h)).map(([f]) => f).slice(0, 2).join(', '))
