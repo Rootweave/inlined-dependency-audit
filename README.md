@@ -165,9 +165,10 @@ property name (code, not data tables such as locales). A package counts as
 inlined if at least 30% of its fingerprints are found (or 50 and 15%, for
 large packages that bundlers tree-shake); among the lockfile's versions of
 it, the one with the highest share is chosen. Measured on bundles whose
-comments name their packages (docs/why.md): 81% of the named packages with
-at least 20 fingerprints found, at most 6% of a sample of other packages
-flagged (most of those plausibly real). `--deep` downloads the npm tarball
+comments name their packages (docs/why.md): 86% of the named packages with
+at least 20 fingerprints found, 12% of a sample of other packages flagged
+(nearly all plausibly real unnamed inlinings; the one false positive is
+itself a bundle, which `--deep` does not look for). `--deep` downloads the npm tarball
 of every vulnerable candidate (cached): the first run on a project with
 `next` took about five minutes.
 

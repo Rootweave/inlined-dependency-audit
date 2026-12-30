@@ -132,3 +132,16 @@ also found by the independent fingerprint method at that version; 285 have too f
 not confirmed are mostly large packages that bundlers tree-shake (hono, @modelcontextprotocol/sdk, es-toolkit,
 caniuse-lite) - the same 81% recall that the fingerprint method has against exact sources - not evidence of wrong
 names.
+
+## Fingerprint tokenizer replaced by a scanner (2026-12-30 s2)
+
+An independent review found the single-regex tokenizer losing its place in large bundles (a quote inside a regex
+literal, a backtick inside a template expression): wrangler 3.114.17's cli.js holds node-forge 1.3.1's full source,
+yet scored 0 of 6,247 fingerprints. A character scanner (strings, nested template literals, regex literals by the
+preceding token, comments) gives 0.790 there; vitest~ws 0.585 -> 0.876; the known false positives stay low
+(dayjs~moment 0.131, webpack~parse5 0.000). Re-measured on vite, storybook, playwright-core and next
+(docs/measurements/winnow-eval-2026-12-30-scanner.jsonl): 165 of 192 decidable positives found (86%, was 81%); 18 of
+156 sampled "negatives" flagged (was 10), nearly all plausibly real unnamed inlinings (next's compiled serve-handler,
+stream-http, @babel/template, pretty-ms, queue, cssnano parts; storybook's jest-diff, object.assign; playwright's
+react-dom) and one false positive, rollup-plugin-typescript2 in next, which is itself a bundle - the --deep step does
+not fingerprint candidates that are bundles.
