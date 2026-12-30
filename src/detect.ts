@@ -10,7 +10,7 @@
 // reported: they are installed separately, where scanners see them.
 
 /** How an inlined package was recognized. */
-export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'vendored-package-json' | 'upstream-lockfile' | 'module-comparison'
+export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'vendored-package-json' | 'upstream-lockfile' | 'module-comparison' | 'fingerprint'
 
 export interface Evidence { kind: EvidenceKind, file: string }
 

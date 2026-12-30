@@ -8,6 +8,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type BytesFetcher, cachedBytes } from './fingerprint.js'
 import { chooseVersion } from './versions.js'
+import { packageFiles } from './scan.js'
+import { containment, fingerprints } from './winnow.js'
+import { type UpstreamLock } from './upstream.js'
+import { untar } from './fingerprint.js'
 
 export { detectInlined, packageOfPath, type Evidence, type EvidenceKind, type InlinedPackage, type PackageManifest } from './detect.js'
 export { osvAdvisories, type Fetcher } from './osv.js'
@@ -16,6 +20,14 @@ export { lockedVersions } from './lockfile.js'
 export { githubRepository, upstreamLock, type UpstreamLock } from './upstream.js'
 export { chooseVersion, tokenDistance, tokens, type VersionChoice } from './versions.js'
 export { cachedBytes, type BytesFetcher } from './fingerprint.js'
+export { anchors, containment, fingerprints } from './winnow.js'
+
+/**
+ * Whether a package's fingerprints say it is in a bundle: at least 20 fingerprints, and 30% of them found, or 50 found
+ * and 15% (large packages that bundlers tree-shake). Measured in docs/why.md.
+ */
+export const inBundleByFingerprints = (c: { share: number, matched: number, total: number }): boolean =>
+  c.total >= 20 && (c.share >= 0.3 || (c.matched >= 50 && c.share >= 0.15))
 
 export interface Finding {
   /** The installed package that inlines another. */
@@ -49,17 +61,26 @@ export interface AuditResult {
  * Scans DIR/node_modules and queries OSV for the inlined packages whose versions are known: from the files, else (unless
  * `upstream` is false) from the bundling package's repository lockfile at the commit it was published from.
  */
-export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, bytes?: BytesFetcher, limits?: ScanLimits, upstream?: boolean } = {}): Promise<AuditResult> {
+export async function auditNodeModules (dir: string, options: { fetch?: Fetcher, bytes?: BytesFetcher, limits?: ScanLimits, upstream?: boolean, deep?: boolean } = {}): Promise<AuditResult> {
   const fetcher = options.fetch ?? (globalThis.fetch as unknown as Fetcher)
   const warnings: string[] = []
   const notes: string[] = []
   const packages = scanNodeModules(dir, options.limits, warnings)
+  const bytes = options.bytes ?? cachedBytes(null)
+  const locks = new Map<InstalledPackage, UpstreamLock | null>()
+  const lockOf = async (p: InstalledPackage): Promise<UpstreamLock | null> => {
+    if (!locks.has(p)) {
+      let lock = null
+      try { lock = await upstreamLock(p.name, p.version, fetcher, notes) } catch (e) { notes.push(`${p.name}@${p.version}: ${e instanceof Error ? e.message : String(e)}`) }
+      locks.set(p, lock)
+    }
+    return locks.get(p) ?? null
+  }
   if (options.upstream !== false) {
     for (const p of packages) {
       const unversioned = p.inlined.filter((i) => i.version === null)
       if (unversioned.length === 0) continue
-      let lock = null
-      try { lock = await upstreamLock(p.name, p.version, fetcher, notes) } catch (e) { notes.push(`${p.name}@${p.version}: ${e instanceof Error ? e.message : String(e)}`) }
+      const lock = await lockOf(p)
       if (lock === null) continue
       const where = `${lock.repository}@${lock.refKind === 'gitHead' ? lock.ref.slice(0, 12) : lock.ref}:${lock.file}`
       for (const i of unversioned) {
@@ -76,7 +97,7 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
         for (const m of i.modules) {
           try { modules.push({ path: m.path, code: readFileSync(join(p.path, m.file), 'utf8').slice(m.start, m.end) }) } catch {}
         }
-        const choice = await chooseVersion(i.name, i.candidates, modules, fetcher, options.bytes ?? cachedBytes(null), notes)
+        const choice = await chooseVersion(i.name, i.candidates, modules, fetcher, bytes, notes)
         const scores = Object.entries(choice.scores).map(([v, d]) => `${v}=${d === null ? 'missing' : d.toFixed(3)}`).join(' ')
         if (choice.version !== null) {
           i.version = choice.version
@@ -90,8 +111,9 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
       }
     }
   }
-  const pairs = packages.flatMap((p) => p.inlined.flatMap((i) => (i.version !== null ? [i.version] : i.candidates ?? []).map((version) => ({ name: i.name, version }))))
   const errors: string[] = []
+  if (options.deep === true && options.upstream !== false) await fingerprintStep(packages, lockOf, fetcher, bytes, notes, errors)
+  const pairs = packages.flatMap((p) => p.inlined.flatMap((i) => (i.version !== null ? [i.version] : i.candidates ?? []).map((version) => ({ name: i.name, version }))))
   const advisories = await osvAdvisories(pairs, fetcher, errors)
   const findings: Finding[] = []
   const versionUnknown: AuditResult['versionUnknown'] = []
@@ -105,4 +127,70 @@ export async function auditNodeModules (dir: string, options: { fetch?: Fetcher,
     }
   }
   return { packages, findings, versionUnknown, notes, warnings: [...warnings, ...errors], incomplete: errors.length > 0 }
+}
+
+/**
+ * Bundles that name nothing (minified, Rollup output): for each package with at least 100 kB of JavaScript, the
+ * packages its upstream lockfile pins that it neither declares nor already names, with OSV advisories, are looked for
+ * by code fingerprints (winnow.ts). Only packages with advisories are fingerprinted (each needs its npm tarball).
+ */
+async function fingerprintStep (packages: InstalledPackage[], lockOf: (p: InstalledPackage) => Promise<UpstreamLock | null>, fetcher: Fetcher, bytes: BytesFetcher, notes: string[], errors: string[]): Promise<void> {
+  const prints = new Map<string, Set<number> | null>()
+  const printsOf = async (name: string, version: string): Promise<Set<number> | null> => {
+    const key = `${name}@${version}`
+    if (!prints.has(key)) {
+      let out: Set<number> | null = null
+      try {
+        const res = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`)
+        const tarball = res.status === 200 ? (JSON.parse(await res.text()) as { dist?: { tarball?: unknown } }).dist?.tarball : undefined
+        const tgz = typeof tarball === 'string' && tarball.startsWith('https://registry.npmjs.org/') ? await bytes(tarball) : null
+        if (tgz !== null) {
+          out = new Set()
+          for (const [f, d] of untar(tgz, 16 * 1024 * 1024)) {
+            if (!/\.(c|m)?js$/.test(f) || /\.min\.js$/.test(f) || /(^|\/)(test|tests|__tests__)\//.test(f)) continue
+            for (const h of fingerprints(new TextDecoder().decode(d))) out.add(h)
+          }
+        } else notes.push(`${key}: tarball not read`)
+      } catch (e) { notes.push(`${key}: ${e instanceof Error ? e.message : String(e)}`) }
+      prints.set(key, out)
+    }
+    return prints.get(key) ?? null
+  }
+  for (const p of packages) {
+    if (p.jsBytes < 100 * 1024) continue
+    const lock = await lockOf(p)
+    if (lock === null) continue
+    const skip = new Set([p.name, ...p.declared, ...p.inlined.map((i) => i.name)])
+    const pairs = [...lock.versions].filter(([n]) => !skip.has(n)).flatMap(([name, vs]) => [...vs].map((version) => ({ name, version })))
+    if (pairs.length === 0) continue
+    const advisories = await osvAdvisories(pairs, fetcher, errors)
+    const vulnerable = new Map<string, string[]>()
+    for (const { name, version } of pairs) if ((advisories.get(`${name}@${version}`) ?? []).length > 0) vulnerable.set(name, [...(vulnerable.get(name) ?? []), version])
+    if (vulnerable.size === 0) continue
+    const bundle = new Set<number>()
+    for (const [f, t] of packageFiles(p.path)) if (/\.(c|m)?js$/.test(f)) for (const h of fingerprints(t)) bundle.add(h)
+    for (const name of vulnerable.keys()) {
+      // All the lockfile's versions of the package compete (a fixed one may be the inlined one).
+      const all = [...(lock.versions.get(name) ?? [])].sort()
+      const scored: Array<{ version: string, share: number, matched: number, total: number }> = []
+      for (const v of all) {
+        const pp = await printsOf(name, v)
+        if (pp !== null) scored.push({ version: v, ...containment(pp, bundle, 1) })
+      }
+      const passing = scored.filter(inBundleByFingerprints).sort((a, b) => b.share - a.share)
+      if (passing.length === 0) continue
+      const best = passing[0] as (typeof passing)[number]
+      const close = passing.filter((x) => best.share - x.share < 0.02)
+      const where = `${lock.repository}@${lock.refKind === 'gitHead' ? lock.ref.slice(0, 12) : lock.ref}:${lock.file}`
+      const detail = scored.map((x) => `${x.version}=${x.share.toFixed(3)}`).join(' ')
+      p.inlined.push({
+        name,
+        version: close.length === 1 ? best.version : null,
+        evidence: [{ kind: 'upstream-lockfile', file: where }, { kind: 'fingerprint', file: `${best.matched} of ${best.total} fingerprints` }],
+        ...(close.length > 1 ? { candidates: close.map((x) => x.version).sort() } : {}),
+        versionBy: `code fingerprints (share found per version: ${detail})`
+      })
+    }
+    p.inlined.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  }
 }

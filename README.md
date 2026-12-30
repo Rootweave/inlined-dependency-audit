@@ -46,7 +46,7 @@ the bundling package uses the vulnerable code in an exploitable way.
 
 ```
 npm ci && npm run build
-node dist/cli.js [DIR] [--json] [--all] [--no-upstream] [--no-cache]
+node dist/cli.js [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-cache]
 ```
 
 DIR is a project with an installed `node_modules` (npm, Yarn's
@@ -76,7 +76,7 @@ they are installed separately, where scanners see them.
 When the files name a package without its version (most bundler comments
 and sourcemaps), the version comes from the bundling package's repository
 lockfile at the commit it was published from (npm's `gitHead`, else the tag
-`v<version>` or `<name>@<version>`): `package-lock.json`,
+`v<version>`, `<version>` or `<name>@<version>`): `package-lock.json`,
 `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`, next to
 the package (`repository.directory`) or at the repository root. If the
 lockfile pins several versions of the package, all of them are reported as
@@ -88,14 +88,32 @@ closer than every other by at least 0.02 (token difference). Measured on
 bundles whose comments carry the version (docs/why.md): 18 of 23 such
 choices made, all right; 5 left as candidates.
 
+## Bundles that name nothing (`--deep`)
+
+Minified bundles and Rollup output carry no path comments. With `--deep`,
+for each installed package with at least 100 kB of JavaScript, the packages
+its repository lockfile pins (at the published commit) that it neither
+declares nor already names, and that have OSV advisories, are looked for in
+its files by code fingerprints: winnowed k-grams of the property names,
+strings and numbers that minifiers keep, counting only k-grams with a
+property name (code, not data tables such as locales). A package counts as
+inlined if at least 30% of its fingerprints are found (or 50 and 15%, for
+large packages that bundlers tree-shake); among the lockfile's versions of
+it, the one with the highest share is chosen. Measured on bundles whose
+comments name their packages (docs/why.md): 81% of the named packages with
+at least 20 fingerprints found, at most 6% of a sample of other packages
+flagged (most of those plausibly real). `--deep` downloads the npm tarball
+of every vulnerable candidate (cached): the first run on a project with
+`next` took about five minutes.
+
 ## Limitations (so far)
 
-- Minified bundles without comments or sourcemaps name nothing; such
-  inlined packages are not found yet. Planned: the bundling package's
-  repository lockfile at the published commit (npm's `gitHead`) for
-  candidates and versions, confirmed by fingerprints of each candidate's
-  code; and an index of popular bundling packages that says which of their
-  releases inline a fixed version.
+- Without `--deep`, inlined packages in bundles that name nothing are not
+  found. With it, only packages with advisories are looked for, packages
+  with fewer than 20 fingerprints cannot be decided, and a candidate that is
+  itself a bundle of common libraries can match through those (seen: `pnpm`
+  in `next`). Planned: an index of popular bundling packages that says which
+  of their releases inline a fixed version.
 - Most bundler comments name a package without its version. With the
   upstream lockfiles, 124 of 742 inlined packages in the example project are
   left without one (no lockfile at the published commit, or the package not

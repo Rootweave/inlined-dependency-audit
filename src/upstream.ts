@@ -1,5 +1,5 @@
 // Versions for inlined packages whose files name them without a version: the bundling package's repository lockfile
-// at the commit it was published from (npm's `gitHead`; else the tag v<version> or <name>@<version>). A name the
+// at the commit it was published from (npm's `gitHead`; else the tag v<version>, <version> or <name>@<version>). A name the
 // lockfile pins once gets that version; a name pinned in several versions gets all of them as candidates (which one
 // was inlined is not known from the lockfile).
 import { lockedVersions } from './lockfile.js'
@@ -30,7 +30,7 @@ export async function upstreamLock (name: string, version: string, fetcher: Fetc
   const dir = typeof dirField === 'string' && !dirField.split(/[\\/]/).includes('..') ? dirField.replace(/^\.?\/+/, '').replace(/\/+$/, '') : ''
   const refs: Array<[string, 'gitHead' | 'tag']> = []
   if (typeof meta.gitHead === 'string' && /^[0-9a-f]{40}$/.test(meta.gitHead)) refs.push([meta.gitHead, 'gitHead'])
-  refs.push([`v${version}`, 'tag'], [`${name}@${version}`, 'tag'])
+  refs.push([`v${version}`, 'tag'], [version, 'tag'], [`${name}@${version}`, 'tag'])
   for (const [ref, refKind] of refs) {
     for (const base of [...new Set([dir === '' ? '' : `${dir}/`, ''])]) {
       for (const lf of LOCKFILES) {

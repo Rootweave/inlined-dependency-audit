@@ -10,9 +10,9 @@ import { auditNodeModules, cachedBytes, type Fetcher } from './index.js'
 async function main (argv: string[]): Promise<number> {
   const dashes = argv.indexOf('--')
   const opts = dashes >= 0 ? argv.slice(0, dashes) : argv
-  const usage = 'usage: inlined-dependency-audit [DIR] [--json] [--all] [--no-upstream] [--no-cache]   (DIR: a project with node_modules; default: the current directory)'
+  const usage = 'usage: inlined-dependency-audit [DIR] [--json] [--all] [--no-upstream] [--deep] [--no-cache]   (DIR: a project with node_modules; default: the current directory)'
   if (opts.some((a) => a === '-h' || a === '--help')) { console.log(usage); return 0 }
-  const flags = ['--json', '--all', '--no-upstream', '--no-cache']
+  const flags = ['--json', '--all', '--no-upstream', '--deep', '--no-cache']
   const unknown = opts.find((a) => a.startsWith('-') && !flags.includes(a))
   if (unknown !== undefined) { console.error(`inlined-dependency-audit: unknown option ${unknown}\n${usage}`); return 2 }
   const args = [...opts.filter((a) => !flags.includes(a)), ...(dashes >= 0 ? argv.slice(dashes + 1) : [])]
@@ -22,7 +22,7 @@ async function main (argv: string[]): Promise<number> {
   const cacheDir = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'inlined-dependency-audit')
   const fetcher = opts.includes('--no-cache') ? base : cachedFetcher(base, cacheDir)
   const bytes = cachedBytes(opts.includes('--no-cache') ? null : join(cacheDir, 'tarballs'))
-  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream') })
+  const result = await auditNodeModules(args[0] ?? '.', { fetch: fetcher, bytes, upstream: !opts.includes('--no-upstream'), deep: opts.includes('--deep') })
   for (const w of result.warnings) console.error(`warning: ${w}`)
   if (opts.includes('--json')) {
     console.log(JSON.stringify(result, null, 1))

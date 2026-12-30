@@ -4,7 +4,16 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'no
 import { join, relative, sep } from 'node:path'
 import { detectInlined, type InlinedPackage, type PackageManifest } from './detect.js'
 
-export interface InstalledPackage { name: string, version: string, path: string, inlined: InlinedPackage[] }
+export interface InstalledPackage {
+  name: string
+  version: string
+  path: string
+  inlined: InlinedPackage[]
+  /** The names it declares (dependencies, optionalDependencies, peerDependencies). */
+  declared: string[]
+  /** Size of its JavaScript files (characters). */
+  jsBytes: number
+}
 
 export interface ScanLimits {
   /** Files larger than this are skipped (bytes). */
@@ -83,7 +92,14 @@ export function scanNodeModules (dir: string, limits: ScanLimits = {}, warnings:
     try { manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as PackageManifest } catch { warnings.push(`${root}/package.json: not readable`); continue }
     if (typeof manifest.name !== 'string' || typeof manifest.version !== 'string') continue
     const files = packageFiles(root, limits.maxFile, warnings)
-    out.push({ name: manifest.name, version: manifest.version, path: root, inlined: detectInlined(manifest, files) })
+    const declared = new Set<string>()
+    for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'] as const) {
+      const deps = manifest[field]
+      if (typeof deps === 'object' && deps !== null) for (const n of Object.keys(deps)) declared.add(n)
+    }
+    let jsBytes = 0
+    for (const [f, t] of files) if (/\.(c|m)?js$/.test(f)) jsBytes += t.length
+    out.push({ name: manifest.name, version: manifest.version, path: root, inlined: detectInlined(manifest, files), declared: [...declared].sort(), jsBytes })
   }
   return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : 1))
 }

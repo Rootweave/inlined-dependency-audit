@@ -83,3 +83,21 @@ once in the bundling package's upstream lockfile, and that version is the true o
 the lockfile at all (the lockfile step would be wrong there). 23 are pinned in several versions: the module
 comparison chose 18, all right (0 wrong), and left 5 undecided with the true version among the remaining
 candidates (identical files, or distances within 0.02).
+
+## Fingerprints for bundles that name nothing (2026-12-30, scripts/winnow-eval.mjs, docs/measurements/winnow-eval-2026-12-30.jsonl)
+
+String-literal fingerprints (the first method) matched shared data. Replaced for this purpose by winnowed k-grams
+(k=6, window 4) over the anchors minifiers keep - property names, strings, numbers - counting only k-grams with a
+property name (code, not data tables). In vite, storybook, playwright-core and next (example project), with the
+packages that the bundles name as positives and a sample of the lockfile's other packages as "negatives":
+- rule "at least 20 fingerprints, and >= 30% found, or >= 50 found and >= 15%": 155 of 191 decidable positives
+  found (81%); 80 of 271 positives have fewer than 20 fingerprints (small packages: undecidable this way);
+- 10 of 159 decidable negatives flagged, nearly all plausibly real inlinings that the bundles do not name (next ships
+  compiled assert, superstruct, pako via browserify-zlib, webpack's @webassemblyjs, babel helpers; storybook popper.js;
+  playwright react-dom) - so at most 6% false positives on this sample, probably far fewer.
+- The first method's false positives, scored this way: webpack~parse5 0.000, lodash~async 0.017, prop-types~qs
+  0.032, source-map-support~debug 0.006, tsx~rollup 0.047, dayjs~moment 0.131 (ported locale objects; below the 15%
+  floor). Its true positives: vitest~ws 0.585, @vue/compiler-sfc~postcss-selector-parser 0.941,
+  rollup-plugin-typescript2~lodash 0.520.
+- Known false positive in the tool's first deep run: next "inlines pnpm 12.9.1" (0.522): pnpm is itself a bundle of
+  common libraries that next also ships. Open: discount candidates that are bundles themselves.
