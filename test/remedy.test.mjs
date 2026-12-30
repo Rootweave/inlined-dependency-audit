@@ -50,3 +50,22 @@ test('findRemedy: binary search for the first fixed release; none if the latest 
   const r3 = await findRemedy('host', '1.0.9', 'ws', ['GHSA-ws'], makeFetch('1.0.9', []), bytes, [])
   assert.deepEqual(r3, { fixedIn: null, latest: '1.0.9', latestInlines: null })
 })
+
+test('findRemedy: a fix in a later major version, and in the installed major line', async () => {
+  // Releases 1.0.0-1.0.9 and 2.0.0-2.0.3; fixed copies from 1.0.6 and in all 2.x.
+  const rel = [...Array.from({ length: 10 }, (_, k) => `1.0.${k}`), ...Array.from({ length: 4 }, (_, k) => `2.0.${k}`)]
+  const ws = (v) => (v.startsWith('2.') || compareVersions(v, '1.0.6') >= 0 ? '8.17.1' : '8.0.0')
+  const fetch = async (url, init) => {
+    if (url.endsWith('querybatch')) return { status: 200, text: async () => JSON.stringify({ results: JSON.parse(init.body).queries.map((q) => (q.version === '8.0.0' ? { vulns: [{ id: 'GHSA-ws' }] } : {})) }) }
+    if (url === 'https://registry.npmjs.org/host') return { status: 200, text: async () => JSON.stringify({ 'dist-tags': { latest: '2.0.3' }, versions: Object.fromEntries(rel.map((v) => [v, {}])) }) }
+    const m = /registry\.npmjs\.org\/host\/(.+)$/.exec(url)
+    if (m) return { status: 200, text: async () => JSON.stringify({ name: 'host', version: m[1], dist: { tarball: `https://registry.npmjs.org/host/-/host-${m[1]}.tgz` } }) }
+    return { status: 404, text: async () => '' }
+  }
+  const b = async (url) => { const v = /host-(.+)\.tgz$/.exec(url)[1]; return new Uint8Array(tgz({ 'dist/index.js': `// node_modules/.pnpm/ws@${ws(v)}/node_modules/ws/index.js\nmodule.exports = 1\n` })) }
+  // Installed 1.0.1: the first later fixed release is 1.0.6 (same major): no extra field.
+  assert.deepEqual(await findRemedy('host', '1.0.1', 'ws', ['GHSA-ws'], fetch, b, []), { fixedIn: '1.0.6', latest: '2.0.3', latestInlines: ['8.17.1'] })
+  // Only 2.x has a fixed copy: fixed in 2.0.0, and no fixed 1.x release.
+  const b2 = async (url) => { const v = /host-(.+)\.tgz$/.exec(url)[1]; return new Uint8Array(tgz({ 'dist/index.js': `// node_modules/.pnpm/ws@${v.startsWith('2.') ? '8.17.1' : '8.0.0'}/node_modules/ws/index.js\nmodule.exports = 1\n` })) }
+  assert.deepEqual(await findRemedy('host', '1.0.1', 'ws', ['GHSA-ws'], fetch, b2, []), { fixedIn: '2.0.0', latest: '2.0.3', latestInlines: ['8.17.1'], fixedInSameMajor: null })
+})

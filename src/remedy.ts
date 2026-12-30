@@ -11,6 +11,8 @@ import { chooseVersion } from './versions.js'
 export interface Remedy {
   /** The first release of the bundling package after the installed one whose copy is fixed; null if none is. */
   fixedIn: string | null
+  /** If `fixedIn` is in a later major version: the first fixed release in the installed major line (null: none). */
+  fixedInSameMajor?: string | null
   /** The newest release and the versions of the package it inlines ([] = not inlined; null: the installed release is
    * the latest, or not known). */
   latest: string
@@ -104,20 +106,29 @@ export async function findRemedy (name: string, version: string, inlined: string
   const atLatest = await fixedAt(latest)
   notes.push(...errors.map((e) => `${name}: ${e}`))
   if (atLatest.fixed !== true) return { fixedIn: null, latest, latestInlines: atLatest.versions }
-  // Binary search for the first fixed release among those before the latest.
-  const range = later.filter((v) => compareVersions(v, latest) < 0)
-  let lo = 0
-  let hi = range.length // range[hi] (or latest) is fixed
-  let probes = 0
-  while (lo < hi && probes < 12) {
-    probes++
-    const mid = Math.floor((lo + hi) / 2)
-    const r = await fixedAt(range[mid] as string)
-    if (r.fixed === true) hi = mid
-    else if (r.fixed === false) lo = mid + 1
-    else break // unknown: the latest release is the answer we can vouch for
+  // The first fixed release among `range` (sorted), given that `top` (after them) is fixed: binary search.
+  const firstFixed = async (range: string[], top: string): Promise<string> => {
+    let lo = 0
+    let hi = range.length // range[hi] (or top) is fixed
+    let probes = 0
+    while (lo < hi && probes < 12) {
+      probes++
+      const mid = Math.floor((lo + hi) / 2)
+      const r = await fixedAt(range[mid] as string)
+      if (r.fixed === true) hi = mid
+      else if (r.fixed === false) lo = mid + 1
+      else break // unknown: range[hi] (or top) is the answer we can vouch for
+    }
+    return range[hi] ?? top
   }
-  // range[hi] (or the latest, if hi is past the end) was checked and is fixed, also when the search stopped early.
-  const fixedIn = range[hi] ?? latest
-  return { fixedIn, latest, latestInlines: atLatest.versions }
+  const fixedIn = await firstFixed(later.filter((v) => compareVersions(v, latest) < 0), latest)
+  // In a later major version: is there a fixed release in the installed major line too?
+  const major = (v: string): number => Number(v.split('.')[0])
+  let fixedInSameMajor: string | null | undefined
+  if (major(fixedIn) !== major(version)) {
+    const same = later.filter((v) => major(v) === major(version))
+    const top = same[same.length - 1]
+    fixedInSameMajor = top === undefined || (await fixedAt(top)).fixed !== true ? null : await firstFixed(same.slice(0, -1), top)
+  }
+  return { fixedIn, latest, latestInlines: atLatest.versions, ...(fixedInSameMajor !== undefined ? { fixedInSameMajor } : {}) }
 }

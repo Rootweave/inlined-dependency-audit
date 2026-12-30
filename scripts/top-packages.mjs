@@ -21,7 +21,7 @@ for (const name of readFileSync(namesFile, 'utf8').split('\n').filter(Boolean)) 
     rec.version = latest.version
     const tgz = await bytes(latest.dist.tarball)
     const files = new Map()
-    for (const [f, d] of untar(tgz, 32 << 20)) { const rel = f.replace(/^[^/]+\//, ''); if (/\.(c|m)?js(\.map)?$|(^|\/)package\.json$/.test(rel)) files.set(rel, new TextDecoder().decode(d)) }
+    for (const [f, d] of untar(tgz, 32 << 20)) { const rel = f.replace(/^[^/]+\//, ''); if (rel.includes('node_modules/')) continue; if (/\.(c|m)?js(\.map)?$|(^|\/)package\.json$/.test(rel)) files.set(rel, new TextDecoder().decode(d)) }
     const inlined = detectInlined(latest, files)
     rec.inlined = inlined.length
     const notes = []

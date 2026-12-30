@@ -51,7 +51,7 @@ async function main (argv: string[]): Promise<number> {
         const remedy = fs[0]?.remedy
         if (remedy !== undefined && remedy !== null) {
           console.log(remedy.fixedIn !== null
-            ? `    -> fixed in ${p.name}@${remedy.fixedIn}${remedy.fixedIn !== remedy.latest ? ` (latest ${remedy.latest})` : ''}`
+            ? `    -> fixed in ${p.name}@${remedy.fixedIn}${remedy.fixedIn !== remedy.latest ? ` (latest ${remedy.latest})` : ''}${remedy.fixedInSameMajor !== undefined ? (remedy.fixedInSameMajor !== null ? `; in ${p.version.split('.')[0]}.x: ${remedy.fixedInSameMajor}` : `; no fixed ${p.version.split('.')[0]}.x release`) : ''}`
             : remedy.latest === p.version
               ? `    -> no fixed release yet (${p.name}@${p.version} is the latest)`
               : `    -> no fixed release yet: ${p.name}@${remedy.latest} (latest) inlines ${remedy.latestInlines === null ? 'a version that could not be told' : remedy.latestInlines.map((v) => `${i.name}@${v}`).join(', ')}`)
