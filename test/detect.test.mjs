@@ -125,3 +125,20 @@ test('review 2: evidence cap does not hide a reachable file; reachable test dire
   assert.equal(found.find((i) => i.name === 'foo').inEntryFiles, true)
   assert.ok(found.some((i) => i.name === 'aria-query'))
 })
+
+test('banners on the next line, "name - v1.2.3", moment, display names; axios user agent; versioned library files', async () => {
+  const { detectInlined } = await import('../dist/index.js')
+  const files = new Map([
+    ['a.js', '/*!\n * Bootstrap v3.3.7 (http://getbootstrap.com)\n */ x'],
+    ['b.js', '/*! jQuery UI - v1.12.1 - 2016-09-14\n*/'],
+    ['c.js', '//! moment.js\n//! version : 2.30.1\n'],
+    ['d.js', '/* UAParser.js v1.0.36\n Copyright */'],
+    ['e.js', '/*!\n * protobuf.js v6.11.0 (c) 2016'],
+    ['f.js', '/** @license Angular v21.2.17 */'],
+    ['g.js', 'b.set("User-Agent","axios/1.16.1",!1)'],
+    ['vendor/jquery-3.4.0.min.js', 'x'],
+    ['lib/app-1.2.3.js', 'x'],
+    ['h.js', '/*! not a banner\n * some text v1.2.3 */']
+  ])
+  assert.deepEqual(detectInlined({ name: 'x', version: '0.0.1' }, files).map((i) => `${i.name}@${i.version}`).sort(), ['@angular/core@21.2.17', 'axios@1.16.1', 'bootstrap@3.3.7', 'jquery-ui@1.12.1', 'jquery@3.4.0', 'moment@2.30.1', 'protobufjs@6.11.0', 'ua-parser-js@1.0.36'])
+})

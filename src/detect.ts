@@ -10,7 +10,7 @@
 // reported: they are installed separately, where scanners see them.
 
 /** How an inlined package was recognized. */
-export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'vendored-package-json' | 'upstream-lockfile' | 'module-comparison' | 'fingerprint'
+export type EvidenceKind = 'bundler-comment' | 'sourcemap' | 'versioned-path' | 'license-banner' | 'version-string' | 'vendored-package-json' | 'upstream-lockfile' | 'module-comparison' | 'fingerprint'
 
 export interface Evidence { kind: EvidenceKind, file: string }
 
@@ -111,7 +111,7 @@ function sourcemapSources (file: string, text: string): string[] {
 }
 
 // Display names in license banners -> npm names.
-const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js' }
+const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js', 'uaparser.js': 'ua-parser-js', 'protobuf.js': 'protobufjs', 'angular': '@angular/core', 'jquery ui': 'jquery-ui' }
 
 // Tests, fixtures and the like anywhere; documentation, website, demos and stories only at the package root
 // (dist/doc/ can be runtime code: yaml@2).
@@ -164,6 +164,9 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
   for (const [file, text] of files) {
     // Tests, fixtures, examples and templates are not what the package runs (and name made-up packages).
     if (SKIP_DIRS.test(file) && reachable?.has(file.replace(/\.map$/, '')) !== true) continue
+    // A front-end library file named with its version (vendor/jquery-3.4.0.min.js), for a few well-known libraries.
+    const named = /(?:^|\/)(jquery|jquery-ui|bootstrap|moment|lodash|underscore|angular|vue|d3|dompurify|handlebars|knockout|backbone)[-.]v?(\d+\.\d+\.\d+)(?:\.min)?\.js$/i.exec(file)
+    if (named !== null) add((named[1] as string).toLowerCase(), named[2] as string, 'versioned-path', file)
     if (/(^|\/)package\.json$/.test(file) && file !== 'package.json') {
       // A vendored copy keeps its manifest (Next.js: dist/compiled/<pkg>/package.json).
       try {
@@ -210,7 +213,17 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     // License banners kept by bundlers: "/*! name v1.2.3" or "@license name v1.2.3". React's name its package on the
     // next line ("@license React v16.13.1 * react-is.production.min.js"); display names map to npm names; a banner
     // with the package's own version is the package itself under a display name.
-    for (const m of text.matchAll(new RegExp(String.raw`(?:\/\*!|@license)[ \t*]{0,20}([A-Za-z0-9@][\w.@/-]{0,80}?)[ \t]{1,5}v?(${VERSION})\b`, 'g'))) {
+    // Also: the name on the banner's next line ("/*!\n * Bootstrap v3.3.7"), "name - v1.2.3" (jQuery UI), and moment's
+    // "//! moment.js\n//! version : 2.30.1".
+    const banners = [
+      ...text.matchAll(new RegExp(String.raw`(?:\/\*!|@license)[\s*]{0,20}([A-Za-z0-9@][\w.@/-]{0,80}?|jQuery UI)[ \t]{1,5}(?:-[ \t]{1,3})?v?(${VERSION})\b`, 'g')),
+      ...[...text.matchAll(new RegExp(String.raw`\/\/! (moment\.js)[ \t]*\r?\n\/\/! version : (${VERSION})\b`, 'g'))]
+    ]
+    // Library-specific version strings: axios's user agent ("axios/1.16.1"); a plain "/*" banner of a known display
+    // name ("/* UAParser.js v1.0.36").
+    for (const m of text.matchAll(new RegExp(String.raw`["'\[]axios\/(${VERSION})["'\]]`, 'gi'))) add('axios', m[1] as string, 'version-string', file)
+    for (const m of text.matchAll(new RegExp(String.raw`\/\*[ \t]{0,3}(UAParser\.js|protobuf\.js|moment\.js)[ \t]{1,5}v?(${VERSION})\b`, 'g'))) add(DISPLAY_NAMES[(m[1] as string).toLowerCase()] as string, m[2] as string, 'version-string', file)
+    for (const m of banners) {
       const version = m[2] as string
       let name = (m[1] as string).toLowerCase()
       const nextLine = /^[^\n]{0,200}\n[ \t]*\*[ \t]*((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*?)\.(?:production|development|profiling)\b/.exec(text.slice((m.index as number) + m[0].length, (m.index as number) + m[0].length + 400))
