@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-31)
 
 - More version banners and strings: the name on the banner's next line ("/*!\n * Bootstrap v3.3.7"), "jQuery UI -
   v1.12.1", moment's "//! version :", plain "/*" banners of UAParser.js and protobuf.js, Angular's "@license Angular",

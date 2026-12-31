@@ -1,6 +1,6 @@
 {
   "name": "@rootweave/inlined-dependency-audit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The npm packages your dependencies have inlined into their own files, invisible to npm audit, and their advisories",
   "keywords": [
     "npm",
