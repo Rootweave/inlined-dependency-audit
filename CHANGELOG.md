@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Upstream lockfiles from gitlab.com repositories too (subgroups included; `repositoryLocation`).
-- A failed request for an upstream lockfile (network error) makes the result incomplete instead of throwing.
+- A failed request for an upstream lockfile (network error) makes the result incomplete instead of throwing; time limits
+  per request (60 s) and per tarball (120 s).
 - yarn.lock: dependency lines parsed with a linear pattern (code scanning js/polynomial-redos on long lines).
 - `--deep` fingerprints: a JavaScript scanner replaces the single regular expression that lost its place on regex
   literals and backticks inside template expressions (a 5 MB bundle lost all its anchors; recall on the measurement set

@@ -12,7 +12,8 @@ import { auditNodeModules, cachedBytes, type Fetcher, toCycloneDX } from './inde
 // a repository named by an installed package could serve anything).
 const MAX_BODY = 128 * 1024 * 1024
 const boundedFetch: Fetcher = async (url, init) => {
-  const res = await fetch(url, init)
+  // A time limit per request: a stalled connection fails (the result is then incomplete) instead of hanging.
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(60_000) })
   return {
     status: res.status,
     text: async () => {

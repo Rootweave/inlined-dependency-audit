@@ -68,7 +68,9 @@ export function cachedBytes (dir: string | null): BytesFetcher {
   return async (url) => {
     const file = dir === null ? null : join(dir, `${createHash('sha256').update(url).digest('hex')}.bin`)
     if (file !== null) { try { return new Uint8Array(readFileSync(file)) } catch {} }
-    const res = await fetch(url, { headers: { 'user-agent': 'inlined-dependency-audit' } })
+    // A stalled or failed download is "not readable" (null), like a failed answer; 120 s per tarball.
+    let res
+    try { res = await fetch(url, { headers: { 'user-agent': 'inlined-dependency-audit' }, signal: AbortSignal.timeout(120_000) }) } catch { return null }
     if (!res.ok) return null
     // npm tarballs of real packages are far smaller; the registry's answer is not trusted to be.
     const MAX = 64 * 1024 * 1024
@@ -78,7 +80,9 @@ export function cachedBytes (dir: string | null): BytesFetcher {
     const reader = res.body?.getReader()
     for (;;) {
       if (reader === undefined) break
-      const { done, value } = await reader.read()
+      let chunk
+      try { chunk = await reader.read() } catch { return null }
+      const { done, value } = chunk
       if (done) break
       size += value.length
       if (size > MAX) { await reader.cancel(); return null }
