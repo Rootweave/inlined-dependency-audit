@@ -81,7 +81,9 @@ export async function lockAtRefs (label: string, repositoryField: unknown, refs:
     for (const base of [...new Set([dir === '' ? '' : `${dir}/`, ''])]) {
       for (const lf of LOCKFILES) {
         const file = `${base}${lf}`
-        const res = await fetcher(location.raw(ref, file))
+        let res
+        // A failed request (network, DNS, timeout) is an error like a failed HTTP answer: the result is incomplete.
+        try { res = await fetcher(location.raw(ref, file)) } catch (e) { (errors ?? notes).push(`${label}: ${repository} ${file} at ${ref} not read (${e instanceof Error ? e.message : String(e)})`); return null }
         if (res.status === 404) continue
         if (res.status !== 200) { (errors ?? notes).push(`${label}: ${repository} ${file} at ${ref} not read (HTTP ${res.status})`); return null }
         const text = await res.text()

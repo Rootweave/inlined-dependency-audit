@@ -82,3 +82,12 @@ test('repositoryLocation and lockAtRefs: gitlab.com repositories (subgroups too)
   assert.equal(lock.repository, 'gitlab.com/g/ext')
   assert.deepEqual([...lock.versions.get('ws')], ['8.18.0'])
 })
+
+test('lockAtRefs: a failed request is an error, not a missing lockfile', async () => {
+  const { lockAtRefs } = await import('../dist/index.js')
+  const notes = []; const errors = []
+  const lock = await lockAtRefs('x@1.0.0', 'https://github.com/o/r', [['v1.0.0', 'tag']], async () => { throw new Error('getaddrinfo ENOTFOUND') }, notes, errors)
+  assert.equal(lock, null)
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /ENOTFOUND/)
+})
