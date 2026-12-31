@@ -111,7 +111,9 @@ function sourcemapSources (file: string, text: string): string[] {
 }
 
 // Display names in license banners -> npm names.
-const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js', 'uaparser.js': 'ua-parser-js', 'protobuf.js': 'protobufjs', 'angular': '@angular/core', 'jquery ui': 'jquery-ui' }
+const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js', 'uaparser.js': 'ua-parser-js', 'protobuf.js': 'protobufjs', 'angular': '@angular/core', 'jquery ui': 'jquery-ui', 'underscore.js': 'underscore', 'accounting.js': 'accounting', 'core-base': '@intlify/core-base', 'message-compiler': '@intlify/message-compiler' }
+// Banner names too generic to be a package's (vue-i18n's "shared" is @intlify/shared, not the npm package "shared").
+const GENERIC_BANNER_NAMES = new Set(['shared', 'core', 'utils', 'util', 'common', 'index', 'main', 'app', 'lib', 'runtime', 'build', 'bundle', 'vendor', 'polyfill', 'polyfills', 'copyright', 'license', 'version'])
 
 // Tests, fixtures and the like anywhere; documentation, website, demos and stories only at the package root
 // (dist/doc/ can be runtime code: yaml@2).
@@ -231,7 +233,7 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
       name = DISPLAY_NAMES[name] ?? name
       // The package itself under a display name (its own version, and a name that is part of its own).
       if (version === selfVersion && self !== '' && (name === self || self.includes(name) || name.includes(self))) continue
-      if (isName(name)) add(name, version, 'license-banner', file)
+      if (isName(name) && !GENERIC_BANNER_NAMES.has(name) && !name.endsWith('.css')) add(name, version, 'license-banner', file)
     }
   }
   // A copy named without a version that is also named with one: the same node_modules path, or (banners, vendored

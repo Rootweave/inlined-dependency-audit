@@ -142,3 +142,9 @@ test('banners on the next line, "name - v1.2.3", moment, display names; axios us
   ])
   assert.deepEqual(detectInlined({ name: 'x', version: '0.0.1' }, files).map((i) => `${i.name}@${i.version}`).sort(), ['@angular/core@21.2.17', 'axios@1.16.1', 'bootstrap@3.3.7', 'jquery-ui@1.12.1', 'jquery@3.4.0', 'moment@2.30.1', 'protobufjs@6.11.0', 'ua-parser-js@1.0.36'])
 })
+
+test('banner names: display names mapped, generic words and CSS names left out', async () => {
+  const { detectInlined } = await import('../dist/index.js')
+  const files = new Map([['a.js', '/*!\n * core-base v9.7.1\n */ /*!\n * shared v9.7.1\n */ /*! Underscore.js 1.8.3 */ /*! Pico.css v1.5.6 */ /*!\n * accounting.js v0.4.1\n */']])
+  assert.deepEqual(detectInlined({ name: 'x', version: '0' }, files).map((i) => `${i.name}@${i.version}`).sort(), ['@intlify/core-base@9.7.1', 'accounting@0.4.1', 'underscore@1.8.3'])
+})
