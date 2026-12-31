@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-31)
 
 - Upstream lockfiles from gitlab.com repositories too (subgroups included; `repositoryLocation`).
 - A failed request for an upstream lockfile (network error) makes the result incomplete instead of throwing; time limits
