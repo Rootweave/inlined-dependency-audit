@@ -29,6 +29,23 @@ export function githubRepository (repository: unknown): string | null {
   return `${m[1] as string}/${(m[2] as string).replace(/\.git$/, '')}`
 }
 
+/**
+ * Where a repository field points, for reading files at a ref: GitHub ("owner/name") or gitlab.com ("gitlab.com/group/
+ * [subgroups/]name"). Null for other hosts.
+ */
+export function repositoryLocation (repository: unknown): { repository: string, raw: (ref: string, file: string) => string } | null {
+  const gh = githubRepository(repository)
+  const encodeRef = (ref: string): string => encodeURIComponent(ref).replace(/%2F/g, '/').replace(/%40/g, '@')
+  if (gh !== null) return { repository: gh, raw: (ref, file) => `https://raw.githubusercontent.com/${gh}/${encodeRef(ref)}/${file}` }
+  const url = typeof repository === 'string' ? repository : (typeof repository === 'object' && repository !== null ? (repository as { url?: unknown }).url : undefined)
+  if (typeof url !== 'string') return null
+  const m = /^(?:git\+)?(?:https?:\/\/|ssh:\/\/git@|git@)gitlab\.com[/:]((?:[\w.-]+\/){1,5}[\w.-]+?)(?:\.git)?\/?(?:[#?].*)?$/.exec(url) ?? /^gitlab:((?:[\w.-]+\/){1,5}[\w.-]+)$/.exec(url)
+  if (m === null) return null
+  const path = m[1] as string
+  if (path.split('/').some((seg) => seg === '.' || seg === '..' || seg === '-')) return null
+  return { repository: `gitlab.com/${path}`, raw: (ref, file) => `https://gitlab.com/${path}/-/raw/${encodeRef(ref)}/${file}` }
+}
+
 /** The upstream lockfile of `name@version`, or null with the reason in `notes`. */
 export async function upstreamLock (name: string, version: string, fetcher: Fetcher, notes: string[], errors?: string[]): Promise<UpstreamLock | null> {
   if (!isName(name) || !isVersion(version)) { notes.push(`${name}@${version}: not a registry package name and version`); return null }
@@ -53,8 +70,9 @@ export async function upstreamLock (name: string, version: string, fetcher: Fetc
  * extensions: their package.json repository and version tags). `label` names the package in notes.
  */
 export async function lockAtRefs (label: string, repositoryField: unknown, refs: Array<[string, 'gitHead' | 'tag']>, fetcher: Fetcher, notes: string[], errors?: string[]): Promise<UpstreamLock | null> {
-  const repository = githubRepository(repositoryField)
-  if (repository === null) { notes.push(`${label}: no GitHub repository in its metadata`); return null }
+  const location = repositoryLocation(repositoryField)
+  if (location === null) { notes.push(`${label}: no GitHub or GitLab repository in its metadata`); return null }
+  const { repository } = location
   const dirField = typeof repositoryField === 'object' && repositoryField !== null ? (repositoryField as { directory?: unknown }).directory : undefined
   const dir = typeof dirField === 'string' && /^[\w./@+-]{1,300}$/.test(dirField) && !dirField.split('/').includes('..') ? dirField.replace(/^\.?\/+/, '').replace(/\/+$/, '') : ''
   // Refs as tag or branch names: no empty, "." or ".." segments.
@@ -63,7 +81,7 @@ export async function lockAtRefs (label: string, repositoryField: unknown, refs:
     for (const base of [...new Set([dir === '' ? '' : `${dir}/`, ''])]) {
       for (const lf of LOCKFILES) {
         const file = `${base}${lf}`
-        const res = await fetcher(`https://raw.githubusercontent.com/${repository}/${encodeURIComponent(ref).replace(/%2F/g, '/').replace(/%40/g, '@')}/${file}`)
+        const res = await fetcher(location.raw(ref, file))
         if (res.status === 404) continue
         if (res.status !== 200) { (errors ?? notes).push(`${label}: ${repository} ${file} at ${ref} not read (HTTP ${res.status})`); return null }
         const text = await res.text()

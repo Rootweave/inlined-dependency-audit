@@ -64,3 +64,21 @@ test('lockAtRefs: a repository field and version tags (editor extensions); bad r
   assert.deepEqual([...lock.versions.get('ws')], ['8.0.0'])
   assert.equal(await lockAtRefs('x', 'https://gitlab.com/o/x', [['v1', 'tag']], fetch, notes), null)
 })
+
+test('repositoryLocation and lockAtRefs: gitlab.com repositories (subgroups too), other hosts not read', async () => {
+  const { lockAtRefs, repositoryLocation } = await import('../dist/index.js')
+  const loc = (r) => { const l = repositoryLocation(r); return l === null ? null : [l.repository, l.raw('v1.0.0', 'package-lock.json')] }
+  assert.deepEqual(loc({ type: 'git', url: 'https://gitlab.com/gitlab-org/gitlab-vscode-extension' }), ['gitlab.com/gitlab-org/gitlab-vscode-extension', 'https://gitlab.com/gitlab-org/gitlab-vscode-extension/-/raw/v1.0.0/package-lock.json'])
+  assert.deepEqual(loc('git+https://gitlab.com/a/b/c.git'), ['gitlab.com/a/b/c', 'https://gitlab.com/a/b/c/-/raw/v1.0.0/package-lock.json'])
+  assert.deepEqual(loc('git@gitlab.com:a/b.git'), ['gitlab.com/a/b', 'https://gitlab.com/a/b/-/raw/v1.0.0/package-lock.json'])
+  assert.deepEqual(loc('https://github.com/o/r'), ['o/r', 'https://raw.githubusercontent.com/o/r/v1.0.0/package-lock.json'])
+  assert.equal(loc('https://gitlab.com/a/../b'), null)
+  assert.equal(loc('https://gitlab.com/a/-/b'), null)
+  assert.equal(loc('https://bitbucket.org/a/b'), null)
+  const fetch = async (url) => (url === 'https://gitlab.com/g/ext/-/raw/v2.0.0/package-lock.json'
+    ? { status: 200, text: async () => JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/ws': { version: '8.18.0' } } }) }
+    : { status: 404, text: async () => '' })
+  const lock = await lockAtRefs('g.ext@2.0.0', 'https://gitlab.com/g/ext', [['v2.0.0', 'tag']], fetch, [])
+  assert.equal(lock.repository, 'gitlab.com/g/ext')
+  assert.deepEqual([...lock.versions.get('ws')], ['8.18.0'])
+})

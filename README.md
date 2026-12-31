@@ -107,7 +107,8 @@ and sourcemaps), the version comes from the bundling package's repository
 lockfile at the commit it was published from (npm's `gitHead`, else the tag
 `v<version>`, `<version>` or `<name>@<version>`): `package-lock.json`,
 `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`, next to
-the package (`repository.directory`) or at the repository root. If the
+the package (`repository.directory`) or at the repository root, on GitHub or
+gitlab.com (other hosts are not read). If the
 lockfile pins several versions of the package, all of them are reported as
 candidates, each with its own advisories, unless the lockfile is npm's and
 has the copy's install path (`node_modules/send/node_modules/debug`), or the
