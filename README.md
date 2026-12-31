@@ -1,9 +1,7 @@
 # inlined-dependency-audit
 
 Version 0.1.0, the first release: the command-line interface, the JSON
-output and the library API may still change. The first version of an npm
-package under the `@rootweave` scope is published after a one-time
-approval; until it is on npm, run it from a checkout (below).
+output and the library API may still change.
 
 Many npm packages publish bundled code: esbuild, Rollup, webpack or ncc copy
 their dependencies into the package's own files, and package.json no longer
