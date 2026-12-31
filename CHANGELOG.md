@@ -5,8 +5,12 @@
 - More version banners and strings: the name on the banner's next line ("/*!\n * Bootstrap v3.3.7"), "jQuery UI -
   v1.12.1", moment's "//! version :", plain "/*" banners of UAParser.js and protobuf.js, Angular's "@license Angular",
   axios's user agent string ("axios/1.16.1", evidence kind `version-string`), and front-end library files named with
-  their version (vendor/jquery-3.4.0.min.js). Measured on the 100 most-used Firefox add-ons: add-ons with vulnerable
-  inlined versions found 11 -> 20 (retire.js: 25; it also matches minified code by library-specific patterns).
+  their version (vendor/jquery-3.4.0.min.js, .slim/.bundle/.runtime). A name on the banner's next line counts only if it
+  is a lowercase npm name or a known display name (GSAP's "/*!\n * Observer 3.14.2" is not the npm package observer);
+  display names mapped: underscore.js, accounting.js, clipboard.js, Hammer.JS, glide.js, AngularJS, moment-timezone.js,
+  jQuery JavaScript Library, vue-i18n's @intlify packages; generic banner words and CSS names left out. Measured on the
+  100 most-used Firefox add-ons: add-ons with vulnerable inlined versions found 11 -> 20 (retire.js: 25; it also
+  matches minified code by library-specific patterns).
 
 ## 0.1.1 (2026-12-31)
 

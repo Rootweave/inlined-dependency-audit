@@ -111,7 +111,7 @@ function sourcemapSources (file: string, text: string): string[] {
 }
 
 // Display names in license banners -> npm names.
-const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js', 'uaparser.js': 'ua-parser-js', 'protobuf.js': 'protobufjs', 'angular': '@angular/core', 'jquery ui': 'jquery-ui', 'underscore.js': 'underscore', 'accounting.js': 'accounting', 'core-base': '@intlify/core-base', 'message-compiler': '@intlify/message-compiler' }
+const DISPLAY_NAMES: Record<string, string> = { 'uri.js': 'uri-js', 'vue.js': 'vue', 'vue': 'vue', 'engine.io': 'engine.io-client', 'socket.io': 'socket.io-client', 'moment.js': 'moment', 'chart.js': 'chart.js', 'three.js': 'three', 'video.js': 'video.js', 'highlight.js': 'highlight.js', 'uaparser.js': 'ua-parser-js', 'protobuf.js': 'protobufjs', 'angular': '@angular/core', 'jquery ui': 'jquery-ui', 'underscore.js': 'underscore', 'accounting.js': 'accounting', 'core-base': '@intlify/core-base', 'message-compiler': '@intlify/message-compiler', 'devtools-if': '@intlify/devtools-if', 'vue-devtools': '@intlify/vue-devtools', 'clipboard.js': 'clipboard', 'glide.js': '@glidejs/glide', 'hammer.js': 'hammerjs', 'angularjs': 'angular', 'jquery javascript library': 'jquery', 'moment-timezone.js': 'moment-timezone', 'bootstrap': 'bootstrap', 'jszip': 'jszip' }
 // Banner names too generic to be a package's (vue-i18n's "shared" is @intlify/shared, not the npm package "shared").
 const GENERIC_BANNER_NAMES = new Set(['shared', 'core', 'utils', 'util', 'common', 'index', 'main', 'app', 'lib', 'runtime', 'build', 'bundle', 'vendor', 'polyfill', 'polyfills', 'copyright', 'license', 'version'])
 
@@ -167,7 +167,7 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     // Tests, fixtures, examples and templates are not what the package runs (and name made-up packages).
     if (SKIP_DIRS.test(file) && reachable?.has(file.replace(/\.map$/, '')) !== true) continue
     // A front-end library file named with its version (vendor/jquery-3.4.0.min.js), for a few well-known libraries.
-    const named = /(?:^|\/)(jquery|jquery-ui|bootstrap|moment|lodash|underscore|angular|vue|d3|dompurify|handlebars|knockout|backbone)[-.]v?(\d+\.\d+\.\d+)(?:\.min)?\.js$/i.exec(file)
+    const named = /(?:^|\/)(jquery|jquery-ui|bootstrap|moment|lodash|underscore|angular|vue|d3|dompurify|handlebars|knockout|backbone)(?:\.(?:runtime|bundle|slim))?[-.]v?(\d+\.\d+\.\d+)(?:\.(?:slim|bundle|runtime))?(?:\.min)?\.js$/i.exec(file)
     if (named !== null) add((named[1] as string).toLowerCase(), named[2] as string, 'versioned-path', file)
     if (/(^|\/)package\.json$/.test(file) && file !== 'package.json') {
       // A vendored copy keeps its manifest (Next.js: dist/compiled/<pkg>/package.json).
@@ -218,17 +218,22 @@ export function detectInlined (manifest: PackageManifest, files: Map<string, str
     // Also: the name on the banner's next line ("/*!\n * Bootstrap v3.3.7"), "name - v1.2.3" (jQuery UI), and moment's
     // "//! moment.js\n//! version : 2.30.1".
     const banners = [
-      ...text.matchAll(new RegExp(String.raw`(?:\/\*!|@license)[\s*]{0,20}([A-Za-z0-9@][\w.@/-]{0,80}?|jQuery UI)[ \t]{1,5}(?:-[ \t]{1,3})?v?(${VERSION})\b`, 'g')),
-      ...[...text.matchAll(new RegExp(String.raw`\/\/! (moment\.js)[ \t]*\r?\n\/\/! version : (${VERSION})\b`, 'g'))]
+      ...text.matchAll(new RegExp(String.raw`(?:\/\*!|@license)([\s*]{0,20})([A-Za-z0-9@][\w.@/-]{0,80}?|jQuery UI|jQuery JavaScript Library)[ \t]{1,5}(?:-[ \t]{1,3})?v?(${VERSION})\b`, 'g')),
+      ...[...text.matchAll(new RegExp(String.raw`\/\/! ()(moment(?:-timezone)?\.js)[ \t]*\r?\n\/\/! version : (${VERSION})\b`, 'g'))]
     ]
     // Library-specific version strings: axios's user agent ("axios/1.16.1"); a plain "/*" banner of a known display
     // name ("/* UAParser.js v1.0.36").
     for (const m of text.matchAll(new RegExp(String.raw`["'\[]axios\/(${VERSION})["'\]]`, 'gi'))) add('axios', m[1] as string, 'version-string', file)
     for (const m of text.matchAll(new RegExp(String.raw`\/\*[ \t]{0,3}(UAParser\.js|protobuf\.js|moment\.js)[ \t]{1,5}v?(${VERSION})\b`, 'g'))) add(DISPLAY_NAMES[(m[1] as string).toLowerCase()] as string, m[2] as string, 'version-string', file)
-    for (const m of banners) {
-      const version = m[2] as string
-      let name = (m[1] as string).toLowerCase()
-      const nextLine = /^[^\n]{0,200}\n[ \t]*\*[ \t]*((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*?)\.(?:production|development|profiling)\b/.exec(text.slice((m.index as number) + m[0].length, (m.index as number) + m[0].length + 400))
+    for (const banner of banners) {
+      // A name from the line after "/*!" counts only if it is already an npm-style (lowercase) name or a known display
+      // name: GSAP's plugin banners ("/*!\n * Observer 3.14.2") are not the npm packages observer or draggable.
+      const raw = banner[2] as string
+      if ((banner[1] ?? '').includes('\n') && raw !== raw.toLowerCase() && DISPLAY_NAMES[raw.toLowerCase()] === undefined) continue
+      const version = banner[3] as string
+      let name = raw.toLowerCase()
+      const end = (banner.index ?? 0) + banner[0].length
+      const nextLine = /^[^\n]{0,200}\n[ \t]*\*[ \t]*((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*?)\.(?:production|development|profiling)\b/.exec(text.slice(end, end + 400))
       if (nextLine !== null) name = nextLine[1] as string
       name = DISPLAY_NAMES[name] ?? name
       // The package itself under a display name (its own version, and a name that is part of its own).

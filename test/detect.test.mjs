@@ -148,3 +148,14 @@ test('banner names: display names mapped, generic words and CSS names left out',
   const files = new Map([['a.js', '/*!\n * core-base v9.7.1\n */ /*!\n * shared v9.7.1\n */ /*! Underscore.js 1.8.3 */ /*! Pico.css v1.5.6 */ /*!\n * accounting.js v0.4.1\n */']])
   assert.deepEqual(detectInlined({ name: 'x', version: '0' }, files).map((i) => `${i.name}@${i.version}`).sort(), ['@intlify/core-base@9.7.1', 'accounting@0.4.1', 'underscore@1.8.3'])
 })
+
+test('next-line banners: capitalized names only when known (GSAP plugins are not npm "observer"); more display names and file forms', async () => {
+  const { detectInlined } = await import('../dist/index.js')
+  const files = new Map([
+    ['g.js', '/*!\n * Observer 3.14.2\n * https://gsap.com */ /*!\n * Draggable 3.14.2 */'],
+    ['c.js', '/*!\n * clipboard.js v2.0.8\n */'], ['h.js', '/*! Hammer.JS - v2.0.7 - 2016-04-22 */'], ['a.js', '/**\n * @license AngularJS v1.8.2 */'],
+    ['t.js', '//! moment-timezone.js\n//! version : 0.5.34\n'], ['j.js', '/*!\n * jQuery JavaScript Library v3.4.1\n */'], ['d.js', '/*!\n  * devtools-if v9.2.2 */'],
+    ['handlebars.runtime-v4.0.11.js', 'x'], ['bootstrap.bundle-4.3.1.min.js', 'x']
+  ])
+  assert.deepEqual(detectInlined({ name: 'x', version: '0' }, files).map((i) => `${i.name}@${i.version}`).sort(), ['@intlify/devtools-if@9.2.2', 'angular@1.8.2', 'bootstrap@4.3.1', 'clipboard@2.0.8', 'hammerjs@2.0.7', 'handlebars@4.0.11', 'jquery@3.4.1', 'moment-timezone@0.5.34'])
+})
